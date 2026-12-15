@@ -1,0 +1,174 @@
+================================================================================
+ARCH-UTILS ULTIMATE DECOUPLING SPECIFICATION (LAYER 0 SOVEREIGNTY)
+File:     arch-utils/arch_utils_ultimate_decoupling.txt
+Layer:    Layer 0 — Bare-Metal Rescue, Generic Primitives & Compiler Bedrock
+Outputs:  arch_utils (static musl CLI), libarchutils.so, libarchutils.a
+Standard: Pure ANSI C89 / C90 + POSIX.1-2008 (-D_POSIX_C_SOURCE=200809L)
+License:  GPLv3
+================================================================================
+
+1. MISSION: WHY LAYER 0 MUST BE 100% GENERIC
+--------------------------------------------------------------------------------
+arch-utils began inside runepkg, but its destination is much larger than any
+single package manager. As Layer 0, arch-utils serves four distinct worlds:
+
+  [1] Bare-Metal Linux Rescue:
+      A 100% static musl binary capable of extracting archives, checking
+      hashes, fixing symlinks, and cracking .deb/.rpm/.pkg.tar.zst payloads in
+      a broken initramfs with zero working package managers.
+  [2] Omnivault (Layer 1) Core Primitives:
+      Supplies atomic filesystem, memory-safety, archive, and checksum engines
+      to the omnivault multi-call binary and libomnivault.so.
+  [3] The Linux Trifecta (Layer 2):
+      Feeds runepkg/runas (Debian), util_dvf/dvf (Fedora/RPM), and
+      pacfiend/crackpkg (Arch) as equal consumers over one neutral C89 ABI.
+  [4] Future Low-Level Toolchains (ccc, GCC Frontends, Assemblers, VMs):
+      Provides battle-tested, zero-dependency C89 hashtables, bounded strings,
+      defensive allocators, endian-safe binary readers, path traversal, and
+      structured logging without dragging in package-manager baggage.
+
+
+2. THE FIVE LAWS OF LAYER 0 DECOUPLING
+--------------------------------------------------------------------------------
+  LAW 1 — ZERO UPSTREAM VOCABULARY:
+    No file in arch-utils/ may contain identifiers, macros, comments, or
+    structs referencing runepkg, runas, util_dvf, dvf, pacfiend, crackpkg,
+    omnivault, or echelon. Compatibility shims live strictly downstream in
+    Layer 1/2 (e.g., runepkg/runepkg_compat.h), never in Layer 0.
+
+  LAW 2 — ZERO SYSTEM STATE OR DATABASE ACCESS:
+    Layer 0 functions operate purely on explicit file paths, file descriptors,
+    and memory buffers. No Layer 0 module may inspect /var/lib/dpkg, RPMDB,
+    ALPM DBs, or accept a `db_dir` parameter for package-manager queries.
+
+  LAW 3 — STRICT ANSI C89 + POSIX.1-2008 PURITY:
+    No `<stdbool.h>`, no `bool`, no `//` comments, no C99 `%zu`/`%zd` format
+    specifiers, no mid-block declarations, and no `-D_GNU_SOURCE` in
+    arch-utils/Makefile. Every translation unit must compile cleanly under:
+      -std=c89 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic -Werror
+      -Wshadow -Wformat=2 -Wundef -Wstrict-aliasing=2
+
+  LAW 4 — UNIFIED `utility_*` SYMBOL NAMESPACE & HIDDEN VISIBILITY:
+    Every exported symbol starts with `utility_` (or `arch_utils_` for CLI
+    entry points). Unprefixed globals like `Dependency`,
+    `parse_depends_with_constraints`, and `free_dependencies` are banned so
+    libarchutils never collides with a host compiler, linker, or C/Rust app.
+    Shared builds compile with `-fvisibility=hidden` and export only explicit
+    public API symbols.
+
+  LAW 5 — FLAT SYMMETRIC EXPORT CONTRACT:
+    All sources stay flat in arch-utils/. Downstream sync scripts
+    (export_>_arch-utils.sh / arch-utils_>_omnivault_export.sh) sync cleanly
+    with zero directory nesting and zero hidden sibling-repo dependencies.
+
+
+3. HEADER-BY-HEADER DECOUPLING AUDIT MATRIX
+--------------------------------------------------------------------------------
+Status Legend:
+  [CONFIRMED] = Directly audited from header source
+  [AUDIT]     = Inspect & apply checklist before sealing Phase 1-2
+
+  [CONFIRMED] utility_utilities.h / utility_utilities.c
+    * Purge all 36 `#define runepkg_*` macros -> move to runepkg_compat.h.
+    * Remove `<stdbool.h>` and convert `bool` returns to C89 `int` (0 / 1).
+    * Fix include guard: `UTILITY_UTIL_H` -> `UTILITY_UTILITIES_H`.
+    * Unify logging prefix: standardize `utility_util_log_*` -> `utility_log_*`.
+    * Remove unprefixed `Dependency`, `parse_depends_with_constraints()`, and
+      `free_dependencies()` -> supersede with `utility_tri_pkg_dep_*`.
+    * Lift stateful Layer 1/2 functions out of Layer 0:
+      - `utility_util_get_package_suggestions()` -> omni_storage.c / runepkg_state.c
+      - `utility_util_resolve_build_target()`    -> runepkg / runas
+    * Move Debian-only wrappers (`utility_util_extract_deb_complete`,
+      `utility_util_create_deb`, `utility_util_compare_versions`,
+      `utility_util_check_version_constraint`, `utility_util_find_version_separator`)
+      behind `utility_tri_pkg_deb.c` (see arch_utils_ultimate_tri_pkg_solution.txt).
+
+  [AUDIT] utility_package.h / utility_package.c
+    * Check for Debian-only struct fields (e.g., hardcoded control/dpkg paths)
+      and `runepkg_*` macros.
+    * Separate generic archive/payload primitives from Debian metadata structs;
+      route package container ops through `utility_tri_pkg.h`.
+
+  [AUDIT] utility_archive_contracts.h
+    * Confirm archive invariants (size caps, max path length, symlink depth,
+      traversal rejection codes) are distro-neutral and C89-only.
+    * Make this the single shared contract header consumed by `utility_tri_pkg.c`.
+
+  [AUDIT] utility_digestion.h / utility_digestion.c
+    * Audit stream decompression (gzip/xz/zstd) and archive digestion buffers
+      for `-Wstrict-aliasing=2`, `%zu` prints, and `runepkg_*` symbol aliases.
+
+  [AUDIT] utility_defensive.h / utility_defensive.c
+    * Keep pure, generic memory allocators (`utility_secure_malloc`, etc.) and
+      path-jail validation (`utility_util_is_path_under_dir` -> standardize
+      name to `utility_defensive_path_is_jailed` with clean C89 int return).
+    * Strip any `runepkg_*` macro aliases if present.
+
+  [AUDIT] utility_portable.h
+    * Verify POSIX feature-test guards (`_POSIX_C_SOURCE=200809L`), endian
+      helpers, and compiler attribute macros (`__GNUC__` guarded so
+      `-Wpedantic` passes cleanly on both GCC and Clang).
+    * Ensure zero `<stdbool.h>` or `<stdint.h>` leakage under strict C89.
+
+  [AUDIT] utility_cpp_ffi.h
+    * Verify it contains ONLY `#ifdef __cplusplus extern "C" {` ABI guards and
+      pure C89 POD signatures so C++20 callers (Tier 3 omnivault) can include
+      Layer 0 headers without pulling C++ syntax into Layer 0.
+
+  [AUDIT] utility_psychic.h / utility_psychic.c
+    * Confirm predictive path/usrmerge alignment logic has zero `dpkg` or
+      `runepkg` hardcoded paths; accept root prefix explicitly as a parameter.
+
+  [AUDIT] utility_hashtable.h, utility_md5sums.h, utility_host.h
+    * Verify pure generic data structures and crypto/host checks ready for
+      direct reuse inside `ccc` (symbol tables, AST hash maps, source hashing).
+    * Audit `utility_md5sums.c` and `utility_hashtable.c` for strict-aliasing
+      pointer casts under GCC `-O3 -fipa-pta`.
+
+  [AUDIT] utility_matter.h & all 16 utility_*matter.{c,h} modules
+    (antimatter, darkmatter, exomatter, fluxmatter, graymatter, mirrormatter,
+     neomatter, nullmatter, oddmatter, protomatter, rawmatter, redmatter,
+     spinmatter, submatter, truematter, voidmatter)
+    * Confirm zero `runepkg_*` shims inside any `*matter.h`.
+    * Confirm zero `<stdbool.h>` or `//` comments.
+    * Confirm zero cross-module `-Wshadow` collisions with POSIX globals
+      (`stat`, `link`, `unlink`, `index`, `time`, `read`, `write`).
+
+
+4. EXECUTION ORDER (SAFE, ZERO-BREAKAGE SEQUENCE)
+--------------------------------------------------------------------------------
+  STEP 1: Run tomorrow's forge_musl/ + `-Werror -Wshadow` baseline pass.
+          Fix mechanical C89 errors (`bool` -> `int`, `%lu` casts, `-Wshadow`
+          renames, `-Wstrict-aliasing=2` fixes).
+  STEP 2: Create `runepkg/runepkg_compat.h` and move EVERY `#define runepkg_*`
+          alias out of arch-utils headers into that single Layer 2 file.
+  STEP 3: Relocate stateful DB/build-target helpers (`get_package_suggestions`,
+          `resolve_build_target`) into Layer 1/2.
+  STEP 4: Introduce `utility_tri_pkg_*` modules (per companion plan) and wrap
+          existing `.deb` logic behind `utility_tri_pkg_deb.c`.
+  STEP 5: Add a clean top-level public header (`arch_utils.h`) that exposes
+          the stable Layer 0 C89 ABI for `libarchutils.so` / `libarchutils.a`.
+  STEP 6: Lock down `make check-purity` in arch-utils/Makefile.
+
+
+5. AUTOMATED `make check-purity` ENFORCEMENT GATE
+--------------------------------------------------------------------------------
+Add to arch-utils/Makefile so decoupling regressions fail CI/builds instantly:
+
+  check-purity:
+  	@echo "==> [Layer 0 Purity Gate] Scanning arch-utils..."
+  	@! grep -rnE '\b(runepkg|runas|util_dvf|pacfiend|crackpkg|omnivault)\b' \
+  	    *.c *.h
+  	@! grep -rnE 'stdbool\.h|_GNU_SOURCE' *.c *.h
+  	@! grep -rnE '\b(Dependency|parse_depends_with_constraints|free_dependencies)\b' \
+  	    *.c *.h
+  	@echo "==> [PASS] arch-utils is 100% Layer 0 pure C89!"
+
+Verification Matrix:
+  [1] `make check-purity` passes with exit code 0.
+  [2] `make musl-all TOOLCHAIN=gcc` builds static `arch_utils` + `libarchutils.a`
+      with `-ffat-lto-objects` and zero warnings.
+  [3] `make all TOOLCHAIN=clang` builds `arch_utils` + `libarchutils.so` with
+      `-flto=thin` and zero warnings.
+  [4] `make clean-all` returns arch-utils to a 100% clean `git status`.
+================================================================================

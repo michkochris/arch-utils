@@ -1,0 +1,304 @@
+================================================================================
+ARCH-UTILS ULTIMATE TRI-DISTRO PACKAGE PRIMITIVE ARCHITECTURE
+File:     arch-utils/arch_utils_ultimate_tri_pkg_solution.txt
+Modules:  utility_tri_pkg_* (7 Flat C89 Files in Layer 0)
+Formats:  Debian (.deb) | Arch Linux (.pkg.tar.{zst,xz,gz}) | Fedora/RPM (.rpm)
+Standard: Pure ANSI C89 / C90 + POSIX.1-2008 (Zero External Deps beyond
+          zlib/xz/zstd codecs inside forge_musl/)
+License:  GPLv3
+================================================================================
+
+1. ARCHITECTURAL DESIGN: VTABLE + CENTRALIZED DEFENSIVE SINK
+--------------------------------------------------------------------------------
+Why NOT a monolithic multi-format function:
+  Debian (.deb) is an `ar` archive wrapping two nested compressed `tar` files;
+  Arch (.pkg.tar.zst) is a single compressed `tar` stream with PAX headers and
+  `.PKGINFO`; RPM (.rpm) is a big-endian binary lead, 8-byte-aligned binary
+  header tag tables, and an SVR4 `newc` CPIO payload. Mixing all three inside
+  one procedural function creates fragile nested branches, duplicated security
+  checks, and brittle cleanup paths.
+
+The `utility_tri_pkg_*` Solution:
+  1. Strict Per-Format Isolation:
+     Each distro backend implements a small `const utility_tri_pkg_ops_t`
+     vtable inside its own flat `.c` file.
+  2. Single Centralized Disk-I/O & Security Sink:
+     Format backends NEVER create files, directories, or symlinks on disk.
+     They parse container headers and pass each member entry + byte-stream
+     reader to ONE centralized sink callback in `utility_tri_pkg.c`.
+     All `utility_defensive` path-traversal jailing, symlink containment,
+     permission clamping, checksum hashing, and `--usrmerge` canonicalization
+     execute in one audited choke point.
+  3. Zero-Cost LTO & Dead-Code Stripping:
+     Under GCC `-flto=auto -fipa-pta` and Clang `-flto=thin`, the compiler
+     sees the `const` vtable targets across files and optimizes cleanly, while
+     `-ffunction-sections -Wl,--gc-sections` strips unused backends in minimal
+     standalone binaries.
+
+
+2. FLAT FILE MAP (DROPS DIRECTLY INTO arch-utils/ & omnivault/)
+--------------------------------------------------------------------------------
+  utility_tri_pkg.h           Public C89 ABI (structs, flags, 8 public APIs)
+  utility_tri_pkg_internal.h  Private vtable, sink callback, endian-safe readers
+  utility_tri_pkg.c           Magic-byte probe, dispatcher, defensive jail sink
+  utility_tri_pkg_dep.c       Shared stateless dependency constraint parser
+  utility_tri_pkg_deb.c       Debian backend (ar + tar + RFC-822 control + vercmp)
+  utility_tri_pkg_alpm.c      Arch backend (PAX tar + .PKGINFO/.MTREE + vercmp)
+  utility_tri_pkg_rpm.c       RPM backend (lead/header tags + newc CPIO + rpmvercmp)
+
+
+3. PUBLIC C89 ABI CONTRACT (utility_tri_pkg.h)
+--------------------------------------------------------------------------------
+  typedef enum {
+      UTILITY_TRI_PKG_FMT_UNKNOWN = 0,
+      UTILITY_TRI_PKG_FMT_DEB     = 1,
+      UTILITY_TRI_PKG_FMT_RPM     = 2,
+      UTILITY_TRI_PKG_FMT_ALPM    = 3
+  } utility_tri_pkg_fmt_t;
+
+  /* Extraction & inspection bitflags */
+  #define UTILITY_TRI_PKG_FLAG_NONE        0x00u
+  #define UTILITY_TRI_PKG_FLAG_USRMERGE    0x01u /* /bin,/sbin,/lib -> /usr/* */
+  #define UTILITY_TRI_PKG_FLAG_META_ONLY   0x02u /* control / .PKGINFO / tags */
+  #define UTILITY_TRI_PKG_FLAG_VERIFY_HASH 0x04u /* md5sums / .MTREE / sha256 */
+  #define UTILITY_TRI_PKG_FLAG_DRY_RUN     0x08u /* Validate paths, no writes */
+
+  /* Normalized dependency node */
+  typedef struct {
+      char *name;
+      char *op;        /* "=", ">=", "<=", "<<", ">>", ">", "<" */
+      char *version;
+      char *qualifier; /* Multiarch / soname / virtual qualifier */
+  } utility_tri_pkg_dep_t;
+
+  /* Normalized metadata across Debian, Fedora/RPM, and Arch Linux */
+  typedef struct {
+      utility_tri_pkg_fmt_t format;
+      char name[256];
+      char version[128];
+      char release[64];         /* RPM release / Debian revision / Arch pkgrel */
+      char epoch[32];           /* Numeric epoch if present, else "" */
+      char arch[64];
+      char summary[512];
+      char *depends_raw;        /* Heap-allocated, freed by meta_free */
+      char *provides_raw;
+      char *conflicts_raw;
+      unsigned long installed_size;
+      unsigned long payload_offset;
+  } utility_tri_pkg_meta_t;
+
+  /* Public ABI Entry Points (extern "C" guarded via utility_cpp_ffi.h) */
+  utility_tri_pkg_fmt_t utility_tri_pkg_probe(const char *pkg_path);
+  const char           *utility_tri_pkg_fmt_name(utility_tri_pkg_fmt_t fmt);
+
+  int  utility_tri_pkg_inspect(const char *pkg_path,
+                               utility_tri_pkg_meta_t *out_meta);
+  void utility_tri_pkg_meta_free(utility_tri_pkg_meta_t *meta);
+
+  int  utility_tri_pkg_extract(const char *pkg_path,
+                               const char *dest_root,
+                               unsigned int flags);
+  int  utility_tri_pkg_pack(utility_tri_pkg_fmt_t fmt,
+                            const char *stage_dir,
+                            const char *out_pkg_path);
+
+  int  utility_tri_pkg_vercmp(utility_tri_pkg_fmt_t fmt,
+                              const char *v1,
+                              const char *v2);
+  utility_tri_pkg_dep_t **utility_tri_pkg_dep_parse(utility_tri_pkg_fmt_t fmt,
+                                                    const char *raw_depends);
+  void utility_tri_pkg_dep_free(utility_tri_pkg_dep_t **deps);
+
+
+4. INTERNAL VTABLE & CENTRALIZED SINK (utility_tri_pkg_internal.h)
+--------------------------------------------------------------------------------
+  typedef struct {
+      const char   *rel_path;    /* Raw member path from tar or cpio */
+      const char   *link_target; /* Symlink/hardlink target or NULL */
+      unsigned int  mode;        /* POSIX permission bits */
+      unsigned long size;        /* Payload byte length */
+      unsigned long mtime;       /* Epoch modification time */
+      int           is_dir;
+      int           is_symlink;
+      int           is_hardlink;
+      int           is_metadata; /* 1 for control / .PKGINFO / .MTREE */
+  } utility_tri_pkg_entry_t;
+
+  /* Byte reader callback supplied by the active codec stream */
+  typedef long (*utility_tri_pkg_read_fn)(void *read_ctx,
+                                          void *dst_buf,
+                                          size_t nbytes);
+
+  /* Single centralized sink implemented once in utility_tri_pkg.c */
+  typedef int (*utility_tri_pkg_sink_fn)(const utility_tri_pkg_entry_t *entry,
+                                         utility_tri_pkg_read_fn read_fn,
+                                         void *read_ctx,
+                                         void *sink_ctx);
+
+  typedef struct {
+      utility_tri_pkg_fmt_t format;
+      const char           *name;
+      int (*probe_hdr)(const unsigned char *hdr, size_t hdr_len, int fd);
+      int (*inspect)(const char *pkg_path, utility_tri_pkg_meta_t *out_meta);
+      int (*stream_extract)(const char *pkg_path,
+                            unsigned int flags,
+                            utility_tri_pkg_sink_fn sink,
+                            void *sink_ctx);
+      int (*pack)(const char *stage_dir, const char *out_pkg_path);
+      int (*vercmp)(const char *v1, const char *v2);
+  } utility_tri_pkg_ops_t;
+
+  /* Endian-safe readers (zero strict-aliasing casts, -Wstrict-aliasing=2 safe) */
+  unsigned short utility_tri_read_be16(const unsigned char *p);
+  unsigned int   utility_tri_read_be32(const unsigned char *p);
+  unsigned int   utility_tri_read_le32(const unsigned char *p);
+
+
+5. BACKEND SPECIFICATIONS (THE THREE FORMAT ENGINES)
+--------------------------------------------------------------------------------
+
+BACKEND 1: utility_tri_pkg_deb.c (Debian / Ubuntu / Devuan)
+  * Magic Probe:
+    - First 8 bytes == "!<arch>\n" and contains `debian-binary` member.
+  * Container & Inspection:
+    - Scan 60-byte ASCII `ar` headers (handle GNU `/` and BSD `#1/` long names).
+    - Locate `control.tar.{gz,xz,zst}` -> stream through Layer 0 codec -> parse
+      RFC-822 `control` fields (`Package`, `Version`, `Architecture`,
+      `Installed-Size`, `Depends`, `Provides`, `Conflicts`, `Description`).
+  * Extraction:
+    - If `META_ONLY`: extract `control.tar.*` entries with `is_metadata = 1`.
+    - Otherwise: stream `data.tar.{gz,xz,zst}` into centralized sink.
+    - If `VERIFY_HASH`: validate extracted files against `md5sums` member.
+  * Packing:
+    - Emit `debian-binary` ("2.0\n"), `control.tar.*`, and `data.tar.*` into
+      a deterministic `ar` archive (wrapping existing `utility_util_create_deb`).
+  * Version Comparison (`vercmp`):
+    - Split `[epoch:]upstream[-revision]`.
+    - Numeric epoch compare; lexical/numeric chunks where `~` sorts BEFORE
+      empty string and all letters (`1.0~rc1 < 1.0`).
+
+BACKEND 2: utility_tri_pkg_alpm.c (Arch Linux / Pacman / pacfiend)
+  * Magic Probe:
+    - Decompression magic: zstd (`28 B5 2F FD`), xz (`FD 37 7A 58 5A 00`), or
+      gzip (`1F 8B`), followed by first tar member named `.PKGINFO`,
+      `.BUILDINFO`, or `.MTREE`.
+  * Container & Inspection:
+    - Single compressed tar stream supporting POSIX ustar + PAX extended
+      headers (`x`/`g` records for paths > 100 chars and large sizes).
+    - Parse `.PKGINFO` (`key = value` lines: `pkgname`, `pkgver`, `arch`,
+      `size`, `pkgdesc`, `depend`, `provides`, `conflict`).
+  * Extraction:
+    - Route dotfiles (`.PKGINFO`, `.MTREE`, `.INSTALL`, `.BUILDINFO`) with
+      `is_metadata = 1` so normal root extraction does not pollute `/`.
+    - Stream remaining payload files through centralized sink.
+    - If `VERIFY_HASH`: check extracted file modes and sha256/md5 digests
+      against `.MTREE`.
+  * Packing:
+    - Generate/validate `.PKGINFO` + `.MTREE` from `stage_dir` and pack into
+      a `.pkg.tar.zst` (or `.xz`) tar stream.
+  * Version Comparison (`vercmp`):
+    - Exact ALPM `vercmp` semantics: `[epoch:]pkgver[-pkgrel]`, segmenting
+      alpha vs digit runs and comparing `pkgrel` only when both supply one.
+
+BACKEND 3: utility_tri_pkg_rpm.c (Fedora / RHEL / util_dvf & dvf)
+  * Magic Probe:
+    - First 4 bytes == `0xED 0xAB 0xEE 0xDB` (96-byte RPM Lead).
+  * Binary Header Parsing (All Big-Endian via `utility_tri_read_be32`):
+    1. Skip 96-byte Lead.
+    2. Parse Signature Header (`0x8E 0xAD 0xE8 0x01`, 4-byte reserved,
+       4-byte `nindex`, 4-byte `hsize`), then align offset UP to 8-byte
+       boundary (`(pos + 7) & ~7`).
+    3. Parse Main Header (`0x8E 0xAD 0xE8 0x01`, `nindex`, `hsize`).
+    4. Scan 16-byte index entries (`tag`, `type`, `offset`, `count`) against
+       the header data store (`hsize` bytes, bounds-checked on every read):
+       - 1000 RPMTAG_NAME            (STRING)
+       - 1001 RPMTAG_VERSION         (STRING)
+       - 1002 RPMTAG_RELEASE         (STRING)
+       - 1003 RPMTAG_EPOCH           (INT32)
+       - 1004 RPMTAG_SUMMARY         (I18NSTRING / STRING)
+       - 1009 RPMTAG_SIZE            (INT32)
+       - 1022 RPMTAG_ARCH            (STRING)
+       - 1047 RPMTAG_PROVIDENAME     (STRING_ARRAY)
+       - 1048 RPMTAG_REQUIREFLAGS    (INT32_ARRAY)
+       - 1049 RPMTAG_REQUIRENAME     (STRING_ARRAY)
+       - 1050 RPMTAG_REQUIREVERSION  (STRING_ARRAY)
+       - 1054 RPMTAG_CONFLICTNAME    (STRING_ARRAY)
+       - 1116 RPMTAG_DIRINDEXES      (INT32_ARRAY)
+       - 1117 RPMTAG_BASENAMES       (STRING_ARRAY)
+       - 1118 RPMTAG_DIRNAMES        (STRING_ARRAY)
+       - 1125 RPMTAG_PAYLOADCOMPRESSOR (STRING: "zstd", "xz", "gzip")
+       - 1124 RPMTAG_PAYLOADFORMAT   (STRING: "cpio")
+    5. Record exact `payload_offset` immediately following Main Header store.
+  * Payload Extraction (SVR4 `newc` CPIO):
+    - Decompress payload from `payload_offset` using `PAYLOADCOMPRESSOR`
+      (or magic-byte auto-detect).
+    - Parse 110-byte ASCII hex `070701` (`newc`) CPIO headers, padding both
+      filename and file-data lengths to 4-byte alignment until `"TRAILER!!!"`.
+    - Strip leading `./` and feed every entry into the centralized sink.
+  * Packing:
+    - Build `newc` CPIO stream from `stage_dir`, compress (`zstd`/`xz`/`gzip`),
+      compute SHA256/MD5 header digests, emit Lead + 8-byte-aligned Signature
+      Header + Main Header + compressed payload (reusing proven constants from
+      `util_dvf_rpm.c`).
+  * Version Comparison (`vercmp`):
+    - Exact `rpmvercmp` semantics: `[epoch:]version[-release]`, supporting
+      tilde (`~` sorts before everything) and caret (`^` post-release marker).
+
+
+6. CENTRALIZED SECURITY SINK INVARIANTS (utility_tri_pkg.c)
+--------------------------------------------------------------------------------
+Every file extracted from ANY distro passes through `utility_tri_pkg_sink()`:
+  [1] Reject NUL bytes, empty paths, and `..` path traversal components.
+  [2] Strip leading `/` or `./` before joining with `dest_root`.
+  [3] If `UTILITY_TRI_PKG_FLAG_USRMERGE` is set, rewrite `/bin`, `/sbin`,
+      `/lib`, `/lib64` via `utility_util_canonicalize_usrmerge_path()`.
+  [4] Verify resolved parent directory remains jailed under `dest_root` via
+      `utility_defensive` (blocks symlink-escape attacks like `dir -> /etc`).
+  [5] Enforce contract ceilings from `utility_archive_contracts.h` (max file
+      size, max member count, max path length).
+  [6] Perform atomic temp-file write + `rename()` when overwriting existing
+      files during rescue extraction.
+
+
+7. CLI & LAYER 2 INTEGRATION MAP
+--------------------------------------------------------------------------------
+Standalone Rescue CLI (`arch_utils_main.c`):
+  arch_utils pkg probe   <package_file>
+  arch_utils pkg inspect <package_file>
+  arch_utils pkg extract [--usrmerge] [--meta-only] [--verify] <pkg> <dest>
+  arch_utils pkg pack    <deb|rpm|alpm> <stage_dir> <out_file>
+  arch_utils pkg vercmp  <deb|rpm|alpm> <ver1> <ver2>
+
+Layer 2 Consumers (after Phase 4 completes):
+  * runepkg / runas      -> calls utility_tri_pkg_* (UTILITY_TRI_PKG_FMT_DEB)
+  * util_dvf / dvf       -> calls utility_tri_pkg_* (UTILITY_TRI_PKG_FMT_RPM)
+  * pacfiend / crackpkg  -> calls utility_tri_pkg_* (UTILITY_TRI_PKG_FMT_ALPM)
+
+
+8. INCREMENTAL ROLLOUT SCHEDULE (ALWAYS-GREEN BUILDS)
+--------------------------------------------------------------------------------
+  STAGE A (Foundation + Debian Parity):
+    * Implement utility_tri_pkg.h, utility_tri_pkg_internal.h, utility_tri_pkg.c,
+      utility_tri_pkg_dep.c, and utility_tri_pkg_deb.c (wrapping existing .deb
+      engine).
+    * Stub utility_tri_pkg_alpm.c and utility_tri_pkg_rpm.c to return `-ENOSYS`.
+    * Gate: 0 warnings under `-std=c89 -Werror -Wshadow -Wstrict-aliasing=2`;
+      all existing runepkg `.deb` tests pass unchanged.
+
+  STAGE B (Arch Linux Backend):
+    * Implement utility_tri_pkg_alpm.c (PAX tar + .PKGINFO/.MTREE + vercmp).
+    * Validate vtable dispatch & centralized sink across two live formats.
+    * Wire `pacfiend` / `crackpkg` to `utility_tri_pkg_*`.
+
+  STAGE C (Fedora / RPM Backend):
+    * Implement utility_tri_pkg_rpm.c (binary header decoder + newc CPIO +
+      rpmvercmp), promoting shared framing logic from `util_dvf_rpm.c`.
+    * Validate round-trip `pack -> probe -> inspect -> extract` against real
+      Fedora `.rpm` packages.
+    * Wire `util_dvf` (builder) and `dvf` (manager) to `utility_tri_pkg_*`.
+
+  STAGE D (Deterministic Plain-Text Verification Suite):
+    * Add `test_tri_pkg.sh` logging plain-text pass/fail verdicts across real
+      `.deb`, `.rpm`, and `.pkg.tar.zst` fixtures plus malicious path-traversal
+      and symlink-escape test archives.
+================================================================================

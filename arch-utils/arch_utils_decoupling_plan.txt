@@ -1,0 +1,198 @@
+================================================================================
+ARCH-UTILS IMPLEMENTATION PLAN: LAYER 0 DECOUPLING & TRI-DISTRO PRIMITIVES
+File:    arch-utils/arch_utils_decoupling_plan.txt
+Layer:   Layer 0 — Bare-Metal Rescue & Distro-Agnostic Package Primitive Engine
+Target:  libarchutils.so / libarchutils.a + standalone arch_utils CLI
+Standard: Pure ANSI C89 / C90 + POSIX.1-2008 (-D_POSIX_C_SOURCE=200809L)
+License: GPLv3
+Status:  STAGED (Execute after forge_musl/ & -Werror -Wshadow sweep)
+================================================================================
+
+1. ARCHITECTURAL PURPOSE & DESIGN CONTRACT
+--------------------------------------------------------------------------------
+arch-utils is Layer 0 of the 5-layer architecture. It must have zero knowledge
+of Layer 1 (omnivault) or Layer 2 package managers (runepkg, util_dvf, pacfiend).
+
+  * Dual Delivery Contract:
+    1. Standalone Rescue CLI (arch_utils):
+       Static musl binary capable of probing, inspecting, cracking open,
+       verifying, and repacking .deb, .rpm, and .pkg.tar.zst archives in a
+       broken initramfs or rescue shell with zero working package managers.
+    2. Embeddable C89 ABI Library (libarchutils.so / libarchutils.a + arch_utils.h):
+       Clean, stateless C89 primitives callable from C89, C++20, Python, Rust,
+       and future low-level toolchains (such as the ccc C89 compiler or GCC
+       frontends) without dragging in package-database state.
+
+  * Statelessness Invariant:
+    Layer 0 operates strictly on input files, byte buffers, and explicit target
+    directories. It never reads or mutates /var/lib/dpkg, RPM databases, ALPM
+    databases, or system-wide state.
+
+
+2. CURRENT COUPLING AUDIT (WHAT MUST BE PURGED)
+--------------------------------------------------------------------------------
+Inspection of utility_utilities.h and Layer 0 modules identified five items
+keeping arch-utils glued to runepkg and blocking strict C89 portability:
+
+  [1] Reverse-Direction Compatibility Macros in Layer 0:
+      36 `#define runepkg_*` macros live inside utility_utilities.h, forcing
+      Layer 0 to carry Layer 2 symbol vocabulary.
+  [2] Debian-Only Monolith Functions:
+      utility_util_extract_deb_complete() and utility_util_create_deb()
+      hardcode .deb workflows instead of exposing a unified tri-distro
+      (.deb / .rpm / .pkg.tar.zst) primitive interface.
+  [3] Unprefixed & Distro-Specific Types:
+      `Dependency`, `parse_depends_with_constraints()`, and
+      `free_dependencies()` lack a `utility_` or `arch_` prefix (risking
+      symbol collisions in downstream compilers/linkers) and assume Debian
+      control syntax only.
+  [4] Stateful Database Lookups in Layer 0:
+      utility_util_get_package_suggestions(..., const char *db_dir, ...) and
+      utility_util_resolve_build_target() belong in Layer 1/2 state engines,
+      not stateless Layer 0 primitives.
+  [5] C99 Leakage & Guard Mismatch:
+      `<stdbool.h>` and `bool` return types fail under `-std=c89 -Wpedantic
+      -Werror`. Include guard `UTILITY_UTIL_H` mismatches `utility_utilities.h`.
+
+
+3. PHASED IMPLEMENTATION ROADMAP
+--------------------------------------------------------------------------------
+
+PHASE 1: INVERT COMPATIBILITY SHIMS (ZERO-BREAKAGE CUT)
+  * Move all `#define runepkg_*` macros out of utility_utilities.h (and any
+    utility_*matter.h headers) into a single Layer 2 adapter header inside
+    runepkg (runepkg/runepkg_compat.h or top of runepkg_util.h).
+  * Verify `arch-utils` compiles standalone with zero occurrences of the
+    substring `runepkg`, `util_dvf`, or `pacfiend`.
+  * Keep `runepkg` green via `runepkg_compat.h` while call sites are migrated
+    in Phase 5.
+
+PHASE 2: STRICT ANSI C89 & STATELESS PURITY CLEANUP
+  * Replace `<stdbool.h>` and `bool` with C89 `int` (`1` = true, `0` = false)
+    across utility_utilities.h and utility_utilities.c.
+  * Align header guard to `UTILITY_UTILITIES_H` and unify logging prefixes under
+    `utility_log_*`.
+  * Lift stateful helpers out of Layer 0:
+    - Move `utility_util_get_package_suggestions()` -> Layer 1 `omni_storage.c`
+      or Layer 2 `runepkg_state.c`.
+    - Move `utility_util_resolve_build_target()` -> Layer 2 `runepkg` / `runas`.
+  * Enforce strict Layer 0 compiler flags (no `-D_GNU_SOURCE` leakage):
+    `-std=c89 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic -Werror
+     -Wshadow -Wformat=2 -Wundef -Wstrict-aliasing=2`
+
+PHASE 3: GENERALIZE TRI-DISTRO PACKAGE PRIMITIVES (arch_utils.h)
+  * Consolidate existing `ar`, `tar`, `cpio`, `gzip`, `xz`, `zstd`, checksum,
+    `utility_defensive` path-jailing, and `usrmerge` canonicalization code into
+    a unified, distro-neutral public C89 header (`arch_utils.h`):
+
+    /* Supported binary package container formats */
+    typedef enum {
+        ARCH_PKG_FMT_UNKNOWN = 0,
+        ARCH_PKG_FMT_DEB,       /* ar ("!<arch>\n") + control.tar.* + data.tar.* */
+        ARCH_PKG_FMT_RPM,       /* 0xEDABEEDB lead/header + cpio payload */
+        ARCH_PKG_FMT_ALPM       /* .pkg.tar.{zst,xz,gz} + .PKGINFO / .MTREE */
+    } arch_pkg_fmt_t;
+
+    /* Prefixed dependency constraint node (replaces unprefixed Dependency) */
+    typedef struct {
+        char *name;
+        char *op;               /* "=", ">=", "<=", "<<", ">>", ">", "<" */
+        char *version;
+        char *qualifier;        /* Arch/multiarch qualifier if present */
+    } arch_dep_t;
+
+    /* Normalized metadata across Debian, Fedora/RPM, and Arch Linux */
+    typedef struct {
+        arch_pkg_fmt_t format;
+        char name[256];
+        char version[128];
+        char arch[64];
+        char description[512];
+        char *depends_raw;
+        char *provides_raw;
+        char *conflicts_raw;
+        unsigned long installed_size;
+    } arch_pkg_meta_t;
+
+    /* Core Tri-Distro C89 ABI Entry Points */
+    arch_pkg_fmt_t arch_pkg_probe(const char *pkg_path);
+    int  arch_pkg_inspect(const char *pkg_path, arch_pkg_meta_t *out_meta);
+    void arch_pkg_meta_free(arch_pkg_meta_t *meta);
+
+    int  arch_pkg_extract(const char *pkg_path,
+                          const char *dest_root,
+                          int apply_usrmerge);
+    int  arch_pkg_extract_meta_only(const char *pkg_path,
+                                    const char *dest_dir);
+    int  arch_pkg_pack(arch_pkg_fmt_t fmt,
+                       const char *stage_dir,
+                       const char *out_pkg_path);
+
+    /* Stateless Dependency & Version Primitives */
+    arch_dep_t **arch_dep_parse(arch_pkg_fmt_t fmt, const char *raw_depends);
+    void         arch_dep_free(arch_dep_t **deps);
+    int          arch_ver_cmp(arch_pkg_fmt_t fmt,
+                              const char *v1,
+                              const char *v2);
+    int          arch_ver_satisfies(arch_pkg_fmt_t fmt,
+                                    const char *installed_ver,
+                                    const char *op,
+                                    const char *req_ver);
+
+  * Implementation mapping from existing code:
+    - `ARCH_PKG_FMT_DEB`:  Adapt existing `utility_util_extract_deb_complete()`
+      and `utility_util_create_deb()` + RFC-822 `control` field parser.
+    - `ARCH_PKG_FMT_RPM`:  Integrate binary RPM lead/signature/header tag
+      reader + CPIO extractor (shared with `util_dvf_rpm.c`).
+    - `ARCH_PKG_FMT_ALPM`: Integrate `.PKGINFO` (`key = value`) parser +
+      compressed `tar` stream extractor/packer.
+    - Every extraction path MUST route file writes through `utility_defensive`
+      path-traversal jail checks (`..` / symlink escape protection) and
+      optional `utility_util_canonicalize_usrmerge_path()`.
+
+PHASE 4: STANDALONE RESCUE CLI (arch_utils) PARITY
+  * Expose the tri-distro primitives directly in `arch_utils_main.c` alongside
+    existing raw archive/checksum applets (`ar`, `tar`, `gzip`, `xz`, `zstd`,
+    `md5sum`, `sha256sum`, `ln`, `readlink`):
+    - `arch_utils probe <pkg_file>`
+    - `arch_utils inspect <pkg_file>`
+    - `arch_utils extract [--usrmerge] <pkg_file> <dest_dir>`
+    - `arch_utils pack <deb|rpm|alpm> <stage_dir> <out_file>`
+    - `arch_utils vercmp <deb|rpm|alpm> <ver1> <ver2>`
+
+PHASE 5: WEAVE LAYER 2 MANAGERS BACK OVER libarchutils
+  * runepkg / runas:
+    - Replace internal `.deb` archive/control/version plumbing with calls to
+      `arch_pkg_inspect()`, `arch_pkg_extract()`, `arch_pkg_pack()`, and
+      `arch_ver_cmp(ARCH_PKG_FMT_DEB, ...)`.
+    - Delete `runepkg_compat.h` once all legacy `runepkg_util_*` call sites
+      are migrated.
+  * util_dvf / dvf:
+    - Route `.rpm` inspection, extraction, and RPM version comparison through
+      `arch_pkg_*` (`ARCH_PKG_FMT_RPM`).
+  * pacfiend / crackpkg:
+    - Route `.pkg.tar.zst` inspection, extraction, and ALPM `vercmp` through
+      `arch_pkg_*` (`ARCH_PKG_FMT_ALPM`).
+
+
+4. VERIFICATION & PURITY GATES
+--------------------------------------------------------------------------------
+  [Gate 1] Layer 0 Purity Check (`make check-purity`):
+           - Must fail if any file in `arch-utils/` matches:
+             `runepkg|util_dvf|pacfiend|stdbool\.h|_GNU_SOURCE`
+  [Gate 2] Dual-Compiler Strict C89 Build:
+           - `make musl-all TOOLCHAIN=gcc` -> statically linked `arch_utils` +
+             `libarchutils.a` with zero warnings under `-Werror -Wshadow
+             -Wpedantic -Wstrict-aliasing=2`.
+           - `make all TOOLCHAIN=clang` -> `libarchutils.so` + `arch_utils`
+             with `-fvisibility=hidden` exporting only `arch_*` / `utility_*`.
+  [Gate 3] Tri-Distro Round-Trip Verification:
+           - Automated plain-text test suite validating `probe`, `inspect`,
+             `extract` (including symlink/traversal jail rejection and
+             `--usrmerge`), `pack`, and `vercmp` across real `.deb`, `.rpm`,
+             and `.pkg.tar.zst` test fixtures.
+  [Gate 4] Downstream Export & Git Readiness:
+           - Run `export_>_arch-utils.sh` from `omnivault`, verify standalone
+             build inside `arch-utils/`, and confirm `make clean-all` leaves a
+             zero-artifact git working tree.
+================================================================================
