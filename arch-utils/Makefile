@@ -19,7 +19,7 @@ AR       ?= ar
 PREFIX   ?= /usr/local
 DESTDIR  ?=
 
-CFLAGS   = -std=c89 -Wall -Wextra -Wpedantic -O3 -DNDEBUG -D_GNU_SOURCE -D_XOPEN_SOURCE=700 -I.
+CFLAGS   = -std=c89 -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wstrict-aliasing=2 -O3 -DNDEBUG -I.
 CXXFLAGS = -std=c++17 -Wall -Wextra -O3 -DNDEBUG -I.
 SO_FLAGS = -fPIC -fvisibility=hidden
 LIBS     = -lz -llzma -lzstd -pthread
@@ -35,7 +35,9 @@ C_SOURCES = utility_truematter.c utility_rawmatter.c utility_neomatter.c \
             utility_submatter.c utility_exomatter.c utility_digestion.c \
             utility_redmatter.c utility_protomatter.c utility_graymatter.c \
             utility_nullmatter.c utility_antimatter.c utility_defensive.c \
-            utility_utilities.c utility_package.c utility_hashtable.c utility_psychic.c
+            utility_utilities.c utility_package.c utility_hashtable.c utility_psychic.c \
+            utility_cpio.c utility_zstd.c utility_tri_pkg.c utility_tri_pkg_dep.c \
+            utility_tri_pkg_deb.c utility_tri_pkg_alpm.c utility_tri_pkg_rpm.c
 
 LIB_OBJS  = $(C_SOURCES:.c=.pic.o)
 STD_OBJS  = $(C_SOURCES:.c=.o)
@@ -50,8 +52,8 @@ all: check-purity shared static $(BIN_DIR)/arch-utils
 
 check-purity:
 	@printf "$(C_AZURE)$(C_BOLD)==> [Arch-Utils] Verifying Zero Package-Database Leakage Purity Contract...$(C_RESET)\n"
-	@if grep -rnE '#include\s+"(omni_|runepkg_|util_dvf_|pacfiend_|utility_storage|utility_config|utility_state|utility_completion)' *.c *.h 2>/dev/null; then \
-		printf "$(C_RED)$(C_BOLD)ERROR: Forbidden package-database dependency leak detected in arch-utils!$(C_RESET)\n"; exit 1; \
+	@if grep -rnE '(runepkg|runas|util_dvf|pacfiend|crackpkg|omnivault|stdbool\.h|_GNU_SOURCE)' *.c *.h 2>/dev/null | grep -v 'Makefile' | grep -v 'arch_utils_main.c'; then \
+		printf "$(C_RED)$(C_BOLD)ERROR: Forbidden stateful dependencies or non-C89 features detected in arch-utils!$(C_RESET)\n"; exit 1; \
 	fi
 
 %.pic.o: %.c

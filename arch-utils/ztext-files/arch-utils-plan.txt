@@ -1,0 +1,68 @@
+ok trying to get get back to work but arch-utils layer 0 needs drastic improvement, we have been planning improvements considering arch-utils is layer 0 and needs cross arch related features, but also generic pkg maniplulation for debian, fedora and arch linux. arch-utils is supposed to be zero-depends, not using external linux utilities, please read my plans first then we can make implementation plan? arch-utils/arch-utils/arch_utils_decoupling_plan.txt      arch-utils/arch-utils/arch_utils_ultimate_tri_pkg_solution.txt arch-utils/arch-utils/arch_utils_ultimate_decoupling.txt
+
+the tri pkg solution is the base functionality for omnivault runepkg, util_dvf, and pacfiend, providing base low level generic pkg features and functions, runepkg, util_dvf, and pacfiend will use these, and include arch-utils, in code and be zero-depends
+
+I've read all three plans ( arch_utils_decoupling_plan.txt,  arch_utils_ultimate_tri_pkg_solution.txt, and  arch_utils_ultimate_decoupling.txt) and checked the current state of arch-utils/arch-utils/.
+Right now,  utility_utilities.h,  utility_defensive.c, and Makefile still contain runepkg_* / RUNEPKG_* macros and symbols, <stdbool.h>, and -D_GNU_SOURCE.
+Here is the concrete Implementation Plan to make arch-utils a 100% pure, zero-dependency Layer 0 C89 library + rescue CLI with tri-distro package primitives:
+Phase 1: Layer 0 Decoupling & C89 Purity (Zero-Breakage Cut)
+1.
+Move runepkg_* shims downstream:
+◦
+Create runepkg/runepkg_compat.h and move all #define runepkg_* and RUNEPKG_* compatibility macros out of  utility_utilities.h and utility_defensive.*.
+◦
+Rename runepkg_secure_* / RUNEPKG_* inside  utility_defensive.c to utility_* / UTILITY_*.
+2.
+Enforce Strict ANSI C89 + POSIX.1-2008:
+◦
+Replace <stdbool.h> / bool with C89 int (0/1) in  utility_utilities.h and  utility_utilities.c.
+◦
+Fix include guard UTILITY_UTIL_H -> UTILITY_UTILITIES_H.
+◦
+Remove -D_GNU_SOURCE from Makefile and tighten flags to -std=c89 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic -Werror -Wshadow -Wstrict-aliasing=2.
+3.
+Lift Stateful & Unprefixed Symbols:
+◦
+Move utility_util_get_package_suggestions() and utility_util_resolve_build_target() out of Layer 0 into Layer 1/2.
+◦
+Replace unprefixed Dependency, parse_depends_with_constraints(), and free_dependencies() with utility_tri_pkg_dep_*.
+4.
+Lock Down make check-purity:
+◦
+Expand check-purity in Makefile to fail on any occurrence of runepkg|runas|util_dvf|pacfiend|crackpkg|omnivault|stdbool\.h|_GNU_SOURCE in *.c / *.h.
+Phase 2: Tri-Distro Package Engine (utility_tri_pkg_*)
+Implement the 7 flat C89 modules with a vtable + single centralized defensive sink:
+1.
+Core & Security Sink (utility_tri_pkg.h, utility_tri_pkg_internal.h, utility_tri_pkg.c, utility_tri_pkg_dep.c):
+◦
+Public C89 ABI: utility_tri_pkg_probe(), inspect(), extract(), pack(), vercmp(), dep_parse(), dep_free().
+◦
+Centralized utility_tri_pkg_sink() enforcing utility_defensive path-traversal jailing, symlink containment,  utility_archive_contracts.h limits, --usrmerge canonicalization, and atomic temp-file + rename().
+2.
+Debian Backend (utility_tri_pkg_deb.c):
+◦
+Wrap existing ar + control.tar.* / data.tar.* + RFC-822 control + Debian vercmp (~ support).
+3.
+Arch Linux Backend (utility_tri_pkg_alpm.c):
+◦
+Compressed tar (PAX + ustar) + .PKGINFO (key = value) + .MTREE verification + ALPM vercmp.
+4.
+Fedora/RPM Backend (utility_tri_pkg_rpm.c):
+◦
+Big-endian Lead + 8-byte-aligned Signature/Main Header tag decoder + SVR4 newc CPIO payload + rpmvercmp (~ and ^ support).
+Phase 3: Rescue CLI & Layer 2 Integration
+1.
+Expose in  arch_utils_main.c:
+◦
+Add arch_utils pkg <probe|inspect|extract|pack|vercmp> subcommands.
+2.
+Wire Layer 2 Consumers:
+◦
+Point runepkg, util_dvf, and pacfiend (via omnivault / libarchutils) to utility_tri_pkg_*, then retire runepkg_compat.h.
+Would you like me to start executing Phase 1 (moving runepkg_* shims out of arch-utils, cleaning up  utility_utilities.h /  utility_defensive.c, and locking down make check-purity)?
+
+perfect it sounds correct, but just double checking that we add GPLv3 clean-room implementation for utilities for cpio and such to handle these new pkg formats? meaning arch-utils gets cpio and zstd, unzstd? is this in the plan?
+
+yes please, just consider the delicte job of placing arch-utils back into master architecture omnivault and then downstream to runepkg, everything has to fit correctly like a puzzle? correct?
+
+

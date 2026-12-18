@@ -34,9 +34,9 @@ if command -v git >/dev/null 2>&1 && [ -d "$TARGET_DIR/../.git" ]; then
     fi
 fi
 
-# Export all runepkg_*.c and runepkg_*.h files
+# Export all utility_*.c and utility_*.h files
 copied_count=0
-for src in "$SCRIPT_DIR"/runepkg_*.c "$SCRIPT_DIR"/runepkg_*.h; do
+for src in "$SCRIPT_DIR"/utility_*.c "$SCRIPT_DIR"/utility_*.h; do
     if [ -f "$src" ]; then
         filename="$(basename "$src")"
         cp -f "$src" "$TARGET_DIR/$filename"
