@@ -489,6 +489,8 @@ static int applet_tar(const utility_nullmatter_ctx_t *ctx, int argc, char **argv
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-C") == 0 && i + 1 < argc) {
             dest_dir = argv[++i];
+        } else if (strcmp(argv[i], "--zstd") == 0) {
+            codec = UTILITY_FMT_ZSTD;
         } else if (strcmp(argv[i], "-f") == 0 && i + 1 < argc) {
             tar_file = argv[++i];
         } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
@@ -571,14 +573,16 @@ static int applet_tar(const utility_nullmatter_ctx_t *ctx, int argc, char **argv
     return 0;
 }
 
-static int applet_decompress_common(
+static int applet_codec_common(
     const utility_nullmatter_ctx_t *ctx,
     utility_format_t                fmt,
     const char                     *prog,
+    int                             default_decomp,
     int                             argc,
     char                          **argv
 ) {
     const char *in_file = NULL;
+    int do_decomp = default_decomp;
     int i;
     int fd;
     int close_fd = 1;
@@ -591,9 +595,18 @@ static int applet_decompress_common(
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--") == 0) {
             i++;
+            if (i < argc) {
+                in_file = argv[i];
+            }
             break;
         }
         if (argv[i][0] == '-' && argv[i][1] != '\0') {
+            const char *p;
+            for (p = argv[i] + 1; *p != '\0'; p++) {
+                if (*p == 'd') {
+                    do_decomp = 1;
+                }
+            }
             continue;
         }
         in_file = argv[i];
@@ -615,26 +628,44 @@ static int applet_decompress_common(
     utility_rawmatter_init_fd_stream(&in_s, &in_ctx, fd, close_fd, 0);
     utility_rawmatter_init_fd_stream(&out_s, &out_ctx, STDOUT_FILENO, 0, ctx ? ctx->max_bytes : 0);
 
-    st = utility_fluxmatter_decompress_stream(&in_s, &out_s, fmt, ctx ? ctx->max_bytes : 0);
+    if (do_decomp) {
+        st = utility_fluxmatter_decompress_stream(&in_s, &out_s, fmt, ctx ? ctx->max_bytes : 0);
+    } else {
+        st = utility_fluxmatter_compress_stream(&in_s, &out_s, fmt);
+    }
     utility_rawmatter_close(&in_s);
 
     if (st != UTILITY_MATTER_OK) {
-        fprintf(stderr, "%s: decompress failed: %s\n", prog, utility_matter_strerror(st));
+        fprintf(stderr, "%s: %s failed: %s\n", prog,
+                do_decomp ? "decompress" : "compress",
+                utility_matter_strerror(st));
         return 1;
     }
     return 0;
 }
 
 static int applet_gzip(const utility_nullmatter_ctx_t *ctx, int argc, char **argv) {
-    return applet_decompress_common(ctx, UTILITY_FMT_GZIP, "gzip", argc, argv);
+    return applet_codec_common(ctx, UTILITY_FMT_GZIP, "gzip", 0, argc, argv);
+}
+
+static int applet_gunzip(const utility_nullmatter_ctx_t *ctx, int argc, char **argv) {
+    return applet_codec_common(ctx, UTILITY_FMT_GZIP, "gunzip", 1, argc, argv);
 }
 
 static int applet_xz(const utility_nullmatter_ctx_t *ctx, int argc, char **argv) {
-    return applet_decompress_common(ctx, UTILITY_FMT_XZ, "xz", argc, argv);
+    return applet_codec_common(ctx, UTILITY_FMT_XZ, "xz", 0, argc, argv);
+}
+
+static int applet_unxz(const utility_nullmatter_ctx_t *ctx, int argc, char **argv) {
+    return applet_codec_common(ctx, UTILITY_FMT_XZ, "unxz", 1, argc, argv);
 }
 
 static int applet_zstd(const utility_nullmatter_ctx_t *ctx, int argc, char **argv) {
-    return applet_decompress_common(ctx, UTILITY_FMT_ZSTD, "zstd", argc, argv);
+    return applet_codec_common(ctx, UTILITY_FMT_ZSTD, "zstd", 0, argc, argv);
+}
+
+static int applet_unzstd(const utility_nullmatter_ctx_t *ctx, int argc, char **argv) {
+    return applet_codec_common(ctx, UTILITY_FMT_ZSTD, "unzstd", 1, argc, argv);
 }
 
 /* --- Digest Applets (Stage 3: Clean-Room MD5 / SHA-256) --- */
@@ -734,21 +765,27 @@ static const utility_applet_desc_t g_applets[] = {
       { "t", "x", "-t", "-x", NULL }, 4, applet_ar },
     { "tar",       "USTAR/GNU/PAX streaming tar (utility_submatter/oddmatter)",
       { "-xf", "-tf", "-xzf", "-xJf", "-C", NULL }, 5, applet_tar },
-    { "gzip",      "gzip stream decompression (utility_fluxmatter)",
+    { "gzip",      "Clean-room gzip compress/decompress (utility_deflate)",
       { "-d", "-c", "-dc", NULL }, 3, applet_gzip },
-    { "gunzip",    "gzip stream decompression (utility_fluxmatter)",
-      { "-c", "-d", NULL }, 2, applet_gzip },
-    { "xz",        "xz/LZMA2 stream decompression (utility_fluxmatter)",
+    { "gunzip",    "Clean-room gzip decompression (utility_deflate)",
+      { "-c", "-d", NULL }, 2, applet_gunzip },
+    { "zcat",      "Clean-room gzip stream to stdout (utility_deflate)",
+      { NULL }, 0, applet_gunzip },
+    { "xz",        "Clean-room xz/LZMA2 compress/decompress (utility_xz)",
       { "-d", "-c", "-dc", NULL }, 3, applet_xz },
-    { "unxz",      "xz/LZMA2 stream decompression (utility_fluxmatter)",
-      { "-c", "-d", NULL }, 2, applet_xz },
-    { "zstd",      "zstd stream decompression (utility_fluxmatter)",
+    { "unxz",      "Clean-room xz/LZMA2 decompression (utility_xz)",
+      { "-c", "-d", NULL }, 2, applet_unxz },
+    { "xzcat",     "Clean-room xz/LZMA2 stream to stdout (utility_xz)",
+      { NULL }, 0, applet_unxz },
+    { "zstd",      "Clean-room RFC 8878 zstd compress/decompress (utility_zstd)",
       { "-d", "-c", "-dc", NULL }, 3, applet_zstd },
-    { "unzstd",    "zstd stream decompression (utility_fluxmatter)",
-      { "-c", "-d", NULL }, 2, applet_zstd },
-    { "md5sum",    "Clean-room RFC 1321 MD5 digests (utility_digest)",
+    { "unzstd",    "Clean-room RFC 8878 zstd decompression (utility_zstd)",
+      { "-c", "-d", NULL }, 2, applet_unzstd },
+    { "zstdcat",   "Clean-room RFC 8878 zstd stream to stdout (utility_zstd)",
+      { NULL }, 0, applet_unzstd },
+    { "md5sum",    "Clean-room RFC 1321 MD5 digests (utility_digestion)",
       { "-c", NULL }, 1, applet_md5sum },
-    { "sha256sum", "Clean-room FIPS 180-4 SHA-256 digests (utility_digest)",
+    { "sha256sum", "Clean-room FIPS 180-4 SHA-256 digests (utility_digestion)",
       { "-c", NULL }, 1, applet_sha256sum }
 };
 

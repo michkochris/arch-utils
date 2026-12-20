@@ -1,8 +1,9 @@
 /******************************************************************************
 - Filename:    utility_fluxmatter.h
 - Author:      <michkochris@gmail.com>
-- Date:        2026-11-28
-- Description: Unified decompression stream dispatcher bridging raw, gzip (zlib), xz (liblzma), and zstd (libzstd) streams
+- Date:        2026-12-19
+- Description: Zero-dependency GPLv3 ANSI C89 decompression/compression stream
+               dispatcher for raw, gzip, xz, and zstd streams.
 - LICENSE:     GPLv3
 -
 - GPLv3 is the platinum shield of open source software and freedom.
@@ -14,16 +15,6 @@
 #ifndef UTILITY_FLUXMATTER_H
 #define UTILITY_FLUXMATTER_H
 
-#if defined(RUNEPKG_HAVE_ZLIB) && !defined(UTILITY_HAVE_ZLIB)
-#define UTILITY_HAVE_ZLIB 1
-#endif
-#if defined(RUNEPKG_HAVE_LZMA) && !defined(UTILITY_HAVE_LZMA)
-#define UTILITY_HAVE_LZMA 1
-#endif
-#if defined(RUNEPKG_HAVE_ZSTD) && !defined(UTILITY_HAVE_ZSTD)
-#define UTILITY_HAVE_ZSTD 1
-#endif
-
 #include "utility_archive_contracts.h"
 
 #ifdef __cplusplus
@@ -31,7 +22,7 @@ extern "C" {
 #endif
 
 /*
- * Returns 1 if support for the requested compression format was compiled in,
+ * Returns 1 if support for the requested compression format is active,
  * 0 otherwise. UTILITY_FMT_RAW is always supported.
  */
 int utility_fluxmatter_has_codec(utility_format_t fmt);
@@ -56,8 +47,6 @@ utility_matter_status_t utility_fluxmatter_decompress_stream(
 /*
  * Compresses an entire input stream to an output stream using the specified
  * codec (used by package build and tar compression routines).
- * If the codec is not compiled in or UTILITY_FMT_RAW is requested, passes
- * stream data directly uncompressed.
  */
 utility_matter_status_t utility_fluxmatter_compress_stream(
     utility_stream_t *in_stream,

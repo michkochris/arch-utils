@@ -1,8 +1,10 @@
 /******************************************************************************
 - Filename:    utility_fluxmatter.c
 - Author:      <michkochris@gmail.com>
-- Date:        2026-11-28
-- Description: Clean-room ISO C89 decompression stream dispatcher with optional zlib/liblzma/libzstd backends and bomb protection
+- Date:        2026-12-19
+- Description: Zero-dependency clean-room ISO C89 streaming decompression and
+               compression dispatcher (pure internal GPLv3 codecs, zero external
+               library links).
 - LICENSE:     GPLv3
 -
 - GPLv3 is the platinum shield of open source software and freedom.
@@ -17,30 +19,11 @@
 
 #include "utility_fluxmatter.h"
 #include "utility_rawmatter.h"
+#include "utility_deflate.h"
+#include "utility_xz.h"
+#include "utility_zstd.h"
 
-#if defined(RUNEPKG_HAVE_ZLIB) && !defined(UTILITY_HAVE_ZLIB)
-#define UTILITY_HAVE_ZLIB 1
-#endif
-#if defined(RUNEPKG_HAVE_LZMA) && !defined(UTILITY_HAVE_LZMA)
-#define UTILITY_HAVE_LZMA 1
-#endif
-#if defined(RUNEPKG_HAVE_ZSTD) && !defined(UTILITY_HAVE_ZSTD)
-#define UTILITY_HAVE_ZSTD 1
-#endif
-
-#ifdef UTILITY_HAVE_ZLIB
-#include <zlib.h>
-#endif
-
-#ifdef UTILITY_HAVE_LZMA
-#include <lzma.h>
-#endif
-
-#ifdef UTILITY_HAVE_ZSTD
-#include <zstd.h>
-#endif
-
-#define FLUX_IN_BUF_SIZE 16384
+#define FLUX_IN_BUF_SIZE 16384U
 
 /* --- Passthrough RAW stream --- */
 typedef struct {
@@ -69,233 +52,274 @@ static int flux_raw_close(void *ctx) {
     return 0;
 }
 
-#ifdef UTILITY_HAVE_ZLIB
-/* --- GZIP (zlib) stream --- */
+/* --- Clean-Room GPLv3 GZIP Pull Stream (shared utility_deflate core) --- */
 typedef struct {
-    utility_stream_t *upstream;
-    z_stream          zs;
-    unsigned char     in_buf[FLUX_IN_BUF_SIZE];
-    int               eof;
-    int               inited;
+    utility_stream_t  *upstream;
+    utility_inflate_t  inf;
+    unsigned char      in_buf[FLUX_IN_BUF_SIZE];
+    size_t             in_pos;
+    size_t             in_len;
+    int                upstream_eof;
+    int                stream_done;
 } flux_gz_ctx_t;
 
 static ssize_t flux_gz_read(void *ctx, void *buf, size_t len) {
     flux_gz_ctx_t *gctx = (flux_gz_ctx_t *)ctx;
+    unsigned char *out = (unsigned char *)buf;
+    size_t out_total = 0U;
 
-    if (!gctx || !gctx->upstream || !gctx->inited) {
+    if (!gctx || !gctx->upstream || (!buf && len > 0U)) {
         errno = EINVAL;
         return -1;
     }
-    if (len == 0 || gctx->eof) {
+    if (len == 0U || gctx->stream_done) {
         return 0;
     }
 
-    gctx->zs.next_out  = (Bytef *)buf;
-    gctx->zs.avail_out = (uInt)((len > 0x7FFFFFFFU) ? 0x7FFFFFFFU : len);
+    while (out_total < len) {
+        size_t in_used = 0U;
+        size_t out_used = 0U;
+        utility_deflate_status_t st;
 
-    while (gctx->zs.avail_out > 0) {
-        int zrc;
-        if (gctx->zs.avail_in == 0) {
-            size_t got = 0;
-            utility_matter_status_t st = utility_rawmatter_read(
+        if (gctx->in_pos >= gctx->in_len && !gctx->upstream_eof) {
+            size_t got = 0U;
+            utility_matter_status_t rst = utility_rawmatter_read(
                 gctx->upstream, gctx->in_buf, sizeof(gctx->in_buf), &got);
-            if (st != UTILITY_MATTER_OK) {
-                errno = EIO;
+            if (rst != UTILITY_MATTER_OK) {
+                errno = (gctx->upstream->last_errno != 0) ? gctx->upstream->last_errno : EIO;
                 return -1;
             }
-            if (got == 0) {
-                /* Premature EOF before Z_STREAM_END */
-                errno = EIO;
-                return -1;
+            gctx->in_pos = 0U;
+            gctx->in_len = got;
+            if (got == 0U) {
+                gctx->upstream_eof = 1;
             }
-            gctx->zs.next_in  = gctx->in_buf;
-            gctx->zs.avail_in = (uInt)got;
         }
 
-        zrc = inflate(&gctx->zs, Z_NO_FLUSH);
-        if (zrc == Z_STREAM_END) {
-            gctx->eof = 1;
+        st = utility_inflate_step(
+            &gctx->inf,
+            gctx->in_buf + gctx->in_pos,
+            gctx->in_len - gctx->in_pos,
+            &in_used,
+            out + out_total,
+            len - out_total,
+            &out_used,
+            gctx->upstream_eof
+        );
+
+        gctx->in_pos += in_used;
+        out_total += out_used;
+
+        if (st == UTILITY_DEFLATE_STREAM_END) {
+            gctx->stream_done = 1;
             break;
         }
-        if (zrc != Z_OK) {
-            errno = EILSEQ;
-            return -1;
+        if (st == UTILITY_DEFLATE_OUT_FULL) {
+            break;
         }
+        if (st == UTILITY_DEFLATE_NEED_INPUT || st == UTILITY_DEFLATE_OK) {
+            if (gctx->upstream_eof && gctx->in_pos >= gctx->in_len && out_used == 0U) {
+                errno = EILSEQ;
+                return -1;
+            }
+            continue;
+        }
+
+        errno = EILSEQ;
+        return -1;
     }
 
-    return (ssize_t)((unsigned char *)gctx->zs.next_out - (unsigned char *)buf);
+    return (ssize_t)out_total;
 }
 
 static int flux_gz_close(void *ctx) {
-    flux_gz_ctx_t *gctx = (flux_gz_ctx_t *)ctx;
-    if (gctx) {
-        if (gctx->inited) {
-            inflateEnd(&gctx->zs);
-        }
-        free(gctx);
-    }
+    free(ctx);
     return 0;
 }
-#endif /* UTILITY_HAVE_ZLIB */
 
-#ifdef UTILITY_HAVE_LZMA
-/* --- XZ (liblzma) stream --- */
+/* --- Clean-Room GPLv3 XZ Pull Stream (shared utility_xz core) --- */
 typedef struct {
     utility_stream_t *upstream;
-    lzma_stream       ls;
+    utility_xz_dec_t  dec;
     unsigned char     in_buf[FLUX_IN_BUF_SIZE];
-    int               eof;
-    int               inited;
+    size_t            in_pos;
+    size_t            in_len;
+    int               upstream_eof;
+    int               stream_done;
 } flux_xz_ctx_t;
 
 static ssize_t flux_xz_read(void *ctx, void *buf, size_t len) {
     flux_xz_ctx_t *xctx = (flux_xz_ctx_t *)ctx;
-    lzma_action action = LZMA_RUN;
+    unsigned char *out = (unsigned char *)buf;
+    size_t out_total = 0U;
 
-    if (!xctx || !xctx->upstream || !xctx->inited) {
+    if (!xctx || !xctx->upstream || (!buf && len > 0U)) {
         errno = EINVAL;
         return -1;
     }
-    if (len == 0 || xctx->eof) {
+    if (len == 0U || xctx->stream_done) {
         return 0;
     }
 
-    xctx->ls.next_out  = (uint8_t *)buf;
-    xctx->ls.avail_out = len;
+    while (out_total < len) {
+        size_t in_used = 0U;
+        size_t out_used = 0U;
+        utility_xz_status_t st;
 
-    while (xctx->ls.avail_out > 0) {
-        lzma_ret lrc;
-        if (xctx->ls.avail_in == 0) {
-            size_t got = 0;
-            utility_matter_status_t st = utility_rawmatter_read(
+        if (xctx->in_pos >= xctx->in_len && !xctx->upstream_eof) {
+            size_t got = 0U;
+            utility_matter_status_t rst = utility_rawmatter_read(
                 xctx->upstream, xctx->in_buf, sizeof(xctx->in_buf), &got);
-            if (st != UTILITY_MATTER_OK) {
-                errno = EIO;
+            if (rst != UTILITY_MATTER_OK) {
+                errno = (xctx->upstream->last_errno != 0) ? xctx->upstream->last_errno : EIO;
                 return -1;
             }
-            if (got == 0) {
-                action = LZMA_FINISH;
-            } else {
-                xctx->ls.next_in  = xctx->in_buf;
-                xctx->ls.avail_in = got;
+            xctx->in_pos = 0U;
+            xctx->in_len = got;
+            if (got == 0U) {
+                xctx->upstream_eof = 1;
             }
         }
 
-        lrc = lzma_code(&xctx->ls, action);
-        if (lrc == LZMA_STREAM_END) {
-            xctx->eof = 1;
+        st = utility_xz_dec_step(
+            &xctx->dec,
+            xctx->in_buf + xctx->in_pos,
+            xctx->in_len - xctx->in_pos,
+            &in_used,
+            out + out_total,
+            len - out_total,
+            &out_used,
+            xctx->upstream_eof
+        );
+
+        xctx->in_pos += in_used;
+        out_total += out_used;
+
+        if (st == UTILITY_XZ_STREAM_END) {
+            xctx->stream_done = 1;
             break;
         }
-        if (lrc != LZMA_OK) {
-            errno = EILSEQ;
-            return -1;
+        if (st == UTILITY_XZ_OUT_FULL) {
+            break;
         }
+        if (st == UTILITY_XZ_NEED_INPUT || st == UTILITY_XZ_OK) {
+            if (xctx->upstream_eof && xctx->in_pos >= xctx->in_len && out_used == 0U) {
+                errno = EILSEQ;
+                return -1;
+            }
+            continue;
+        }
+
+        errno = EILSEQ;
+        return -1;
     }
 
-    return (ssize_t)(len - xctx->ls.avail_out);
+    return (ssize_t)out_total;
 }
 
 static int flux_xz_close(void *ctx) {
     flux_xz_ctx_t *xctx = (flux_xz_ctx_t *)ctx;
     if (xctx) {
-        if (xctx->inited) {
-            lzma_end(&xctx->ls);
-        }
+        utility_xz_dec_destroy(&xctx->dec);
         free(xctx);
     }
     return 0;
 }
-#endif /* UTILITY_HAVE_LZMA */
 
-#ifdef UTILITY_HAVE_ZSTD
-/* --- ZSTD (libzstd) stream --- */
+/* --- Clean-Room GPLv3 ZSTD Pull Stream (shared utility_zstd core) --- */
 typedef struct {
-    utility_stream_t *upstream;
-    ZSTD_DStream     *ds;
-    unsigned char     in_buf[FLUX_IN_BUF_SIZE];
-    ZSTD_inBuffer     zin;
-    int               eof;
-} flux_zst_ctx_t;
+    utility_stream_t   *upstream;
+    utility_zstd_dec_t  dec;
+    unsigned char       in_buf[FLUX_IN_BUF_SIZE];
+    size_t              in_pos;
+    size_t              in_len;
+    int                 upstream_eof;
+    int                 stream_done;
+} flux_zstd_ctx_t;
 
-static ssize_t flux_zst_read(void *ctx, void *buf, size_t len) {
-    flux_zst_ctx_t *zctx = (flux_zst_ctx_t *)ctx;
-    ZSTD_outBuffer zout;
+static ssize_t flux_zstd_read(void *ctx, void *buf, size_t len) {
+    flux_zstd_ctx_t *zctx = (flux_zstd_ctx_t *)ctx;
+    unsigned char *out = (unsigned char *)buf;
+    size_t out_total = 0U;
 
-    if (!zctx || !zctx->upstream || !zctx->ds) {
+    if (!zctx || !zctx->upstream || (!buf && len > 0U)) {
         errno = EINVAL;
         return -1;
     }
-    if (len == 0 || zctx->eof) {
+    if (len == 0U || zctx->stream_done) {
         return 0;
     }
 
-    zout.dst  = buf;
-    zout.size = len;
-    zout.pos  = 0;
+    while (out_total < len) {
+        size_t in_used = 0U;
+        size_t out_used = 0U;
+        utility_zstd_status_t st;
 
-    while (zout.pos < zout.size) {
-        size_t zrc;
-        if (zctx->zin.pos >= zctx->zin.size) {
-            size_t got = 0;
-            utility_matter_status_t st = utility_rawmatter_read(
+        if (zctx->in_pos >= zctx->in_len && !zctx->upstream_eof) {
+            size_t got = 0U;
+            utility_matter_status_t rst = utility_rawmatter_read(
                 zctx->upstream, zctx->in_buf, sizeof(zctx->in_buf), &got);
-            if (st != UTILITY_MATTER_OK) {
-                errno = EIO;
+            if (rst != UTILITY_MATTER_OK) {
+                errno = (zctx->upstream->last_errno != 0) ? zctx->upstream->last_errno : EIO;
                 return -1;
             }
-            if (got == 0) {
-                zctx->eof = 1;
-                break;
+            zctx->in_pos = 0U;
+            zctx->in_len = got;
+            if (got == 0U) {
+                zctx->upstream_eof = 1;
             }
-            zctx->zin.src  = zctx->in_buf;
-            zctx->zin.size = got;
-            zctx->zin.pos  = 0;
         }
 
-        zrc = ZSTD_decompressStream(zctx->ds, &zout, &zctx->zin);
-        if (ZSTD_isError(zrc)) {
-            errno = EILSEQ;
-            return -1;
-        }
-        if (zrc == 0 && zout.pos > 0) {
+        st = utility_zstd_dec_step(
+            &zctx->dec,
+            zctx->in_buf + zctx->in_pos,
+            zctx->in_len - zctx->in_pos,
+            &in_used,
+            out + out_total,
+            len - out_total,
+            &out_used,
+            zctx->upstream_eof
+        );
+
+        zctx->in_pos += in_used;
+        out_total += out_used;
+
+        if (st == UTILITY_ZSTD_STREAM_END) {
+            zctx->stream_done = 1;
             break;
         }
+        if (st == UTILITY_ZSTD_OUT_FULL) {
+            break;
+        }
+        if (st == UTILITY_ZSTD_NEED_INPUT || st == UTILITY_ZSTD_OK) {
+            if (zctx->upstream_eof && zctx->in_pos >= zctx->in_len && out_used == 0U) {
+                errno = EILSEQ;
+                return -1;
+            }
+            continue;
+        }
+
+        errno = EILSEQ;
+        return -1;
     }
 
-    return (ssize_t)zout.pos;
+    return (ssize_t)out_total;
 }
 
-static int flux_zst_close(void *ctx) {
-    flux_zst_ctx_t *zctx = (flux_zst_ctx_t *)ctx;
+static int flux_zstd_close(void *ctx) {
+    flux_zstd_ctx_t *zctx = (flux_zstd_ctx_t *)ctx;
     if (zctx) {
-        if (zctx->ds) {
-            ZSTD_freeDStream(zctx->ds);
-        }
+        utility_zstd_dec_destroy(&zctx->dec);
         free(zctx);
     }
     return 0;
 }
-#endif /* UTILITY_HAVE_ZSTD */
 
 int utility_fluxmatter_has_codec(utility_format_t fmt) {
-    if (fmt == UTILITY_FMT_RAW) {
+    if (fmt == UTILITY_FMT_RAW || fmt == UTILITY_FMT_GZIP ||
+        fmt == UTILITY_FMT_XZ  || fmt == UTILITY_FMT_ZSTD) {
         return 1;
     }
-#ifdef UTILITY_HAVE_ZLIB
-    if (fmt == UTILITY_FMT_GZIP) {
-        return 1;
-    }
-#endif
-#ifdef UTILITY_HAVE_LZMA
-    if (fmt == UTILITY_FMT_XZ) {
-        return 1;
-    }
-#endif
-#ifdef UTILITY_HAVE_ZSTD
-    if (fmt == UTILITY_FMT_ZSTD) {
-        return 1;
-    }
-#endif
     return 0;
 }
 
@@ -358,64 +382,44 @@ utility_matter_status_t utility_fluxmatter_open_decompress(
         return UTILITY_MATTER_OK;
     }
 
-#ifdef UTILITY_HAVE_ZLIB
     if (fmt == UTILITY_FMT_GZIP) {
         flux_gz_ctx_t *gctx = (flux_gz_ctx_t *)calloc(1, sizeof(*gctx));
         if (!gctx) {
             return UTILITY_MATTER_ERR_NOMEM;
         }
         gctx->upstream = compressed_in;
-        /* 16 + MAX_WBITS enables gzip header decoding */
-        if (inflateInit2(&gctx->zs, 16 + MAX_WBITS) != Z_OK) {
-            free(gctx);
-            return UTILITY_MATTER_ERR_FORMAT;
-        }
-        gctx->inited         = 1;
+        utility_inflate_init(&gctx->inf, UTILITY_DEFLATE_MODE_GZIP);
         out_stream->read_fn  = flux_gz_read;
         out_stream->close_fn = flux_gz_close;
         out_stream->ctx      = gctx;
         return UTILITY_MATTER_OK;
     }
-#endif
 
-#ifdef UTILITY_HAVE_LZMA
     if (fmt == UTILITY_FMT_XZ) {
         flux_xz_ctx_t *xctx = (flux_xz_ctx_t *)calloc(1, sizeof(*xctx));
         if (!xctx) {
             return UTILITY_MATTER_ERR_NOMEM;
         }
         xctx->upstream = compressed_in;
-        if (lzma_stream_decoder(&xctx->ls, (uint64_t)128 * 1024 * 1024, LZMA_CONCATENATED) != LZMA_OK) {
-            free(xctx);
-            return UTILITY_MATTER_ERR_FORMAT;
-        }
-        xctx->inited         = 1;
+        utility_xz_dec_init(&xctx->dec, UTILITY_XZ_MAX_DICT_SIZE);
         out_stream->read_fn  = flux_xz_read;
         out_stream->close_fn = flux_xz_close;
         out_stream->ctx      = xctx;
         return UTILITY_MATTER_OK;
     }
-#endif
 
-#ifdef UTILITY_HAVE_ZSTD
     if (fmt == UTILITY_FMT_ZSTD) {
-        flux_zst_ctx_t *zctx = (flux_zst_ctx_t *)calloc(1, sizeof(*zctx));
+        flux_zstd_ctx_t *zctx = (flux_zstd_ctx_t *)calloc(1, sizeof(*zctx));
         if (!zctx) {
             return UTILITY_MATTER_ERR_NOMEM;
         }
         zctx->upstream = compressed_in;
-        zctx->ds = ZSTD_createDStream();
-        if (!zctx->ds) {
-            free(zctx);
-            return UTILITY_MATTER_ERR_NOMEM;
-        }
-        ZSTD_initDStream(zctx->ds);
-        out_stream->read_fn  = flux_zst_read;
-        out_stream->close_fn = flux_zst_close;
+        utility_zstd_dec_init(&zctx->dec, UTILITY_ZSTD_MAX_WINDOW);
+        out_stream->read_fn  = flux_zstd_read;
+        out_stream->close_fn = flux_zstd_close;
         out_stream->ctx      = zctx;
         return UTILITY_MATTER_OK;
     }
-#endif
 
     return UTILITY_MATTER_ERR_UNSUPPORTED;
 }
@@ -446,199 +450,237 @@ utility_matter_status_t utility_fluxmatter_decompress_stream(
     return st;
 }
 
-/* --- Compression Implementations --- */
+static utility_matter_status_t flux_compress_gzip(
+    utility_stream_t *in_stream,
+    utility_stream_t *out_stream
+) {
+    utility_deflate_t *def = (utility_deflate_t *)malloc(sizeof(*def));
+    unsigned char in_buf[FLUX_IN_BUF_SIZE];
+    unsigned char out_buf[FLUX_IN_BUF_SIZE];
+    utility_matter_status_t st = UTILITY_MATTER_OK;
+    int eof = 0;
 
-#ifdef UTILITY_HAVE_ZLIB
-static utility_matter_status_t compress_gzip(utility_stream_t *in, utility_stream_t *out) {
-    z_stream zs;
-    unsigned char in_buf[16384];
-    unsigned char out_buf[16384];
-    size_t got = 0;
-    utility_matter_status_t st;
-    int flush;
-
-    memset(&zs, 0, sizeof(zs));
-    if (deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
-        return UTILITY_MATTER_ERR_FORMAT;
+    if (!def) {
+        return UTILITY_MATTER_ERR_NOMEM;
     }
+    utility_deflate_init(def, UTILITY_DEFLATE_MODE_GZIP);
 
-    do {
-        st = utility_rawmatter_read(in, in_buf, sizeof(in_buf), &got);
-        if (st != UTILITY_MATTER_OK) {
-            deflateEnd(&zs);
-            return st;
-        }
-        flush = (got == 0) ? Z_FINISH : Z_NO_FLUSH;
-        zs.next_in = in_buf;
-        zs.avail_in = (uInt)got;
+    for (;;) {
+        size_t got = 0U;
+        size_t off = 0U;
 
-        do {
-            size_t written = 0;
-            zs.next_out = out_buf;
-            zs.avail_out = sizeof(out_buf);
-
-            if (deflate(&zs, flush) == Z_STREAM_ERROR) {
-                deflateEnd(&zs);
-                return UTILITY_MATTER_ERR_CORRUPT;
+        if (!eof) {
+            st = utility_rawmatter_read(in_stream, in_buf, sizeof(in_buf), &got);
+            if (st != UTILITY_MATTER_OK) {
+                free(def);
+                return st;
             }
+            if (got == 0U) {
+                eof = 1;
+            }
+        }
 
-            written = sizeof(out_buf) - zs.avail_out;
-            if (written > 0) {
-                st = utility_rawmatter_write_all(out, out_buf, written);
+        for (;;) {
+            size_t in_used = 0U;
+            size_t out_used = 0U;
+            utility_deflate_status_t dst = utility_deflate_step(
+                def,
+                in_buf + off,
+                got - off,
+                &in_used,
+                out_buf,
+                sizeof(out_buf),
+                &out_used,
+                eof
+            );
+
+            off += in_used;
+
+            if (out_used > 0U) {
+                st = utility_rawmatter_write_all(out_stream, out_buf, out_used);
                 if (st != UTILITY_MATTER_OK) {
-                    deflateEnd(&zs);
+                    free(def);
                     return st;
                 }
             }
-        } while (zs.avail_out == 0);
 
-    } while (flush != Z_FINISH);
-
-    deflateEnd(&zs);
-    return UTILITY_MATTER_OK;
-}
-#endif
-
-#ifdef UTILITY_HAVE_LZMA
-static utility_matter_status_t compress_xz(utility_stream_t *in, utility_stream_t *out) {
-    lzma_stream ls = LZMA_STREAM_INIT;
-    unsigned char in_buf[16384];
-    unsigned char out_buf[16384];
-    size_t got = 0;
-    utility_matter_status_t st;
-    lzma_action action;
-
-    if (lzma_easy_encoder(&ls, 6, LZMA_CHECK_CRC64) != LZMA_OK) {
-        return UTILITY_MATTER_ERR_FORMAT;
-    }
-
-    do {
-        st = utility_rawmatter_read(in, in_buf, sizeof(in_buf), &got);
-        if (st != UTILITY_MATTER_OK) {
-            lzma_end(&ls);
-            return st;
-        }
-        action = (got == 0) ? LZMA_FINISH : LZMA_RUN;
-        ls.next_in = in_buf;
-        ls.avail_in = got;
-
-        do {
-            lzma_ret lrc;
-            size_t written;
-            ls.next_out = out_buf;
-            ls.avail_out = sizeof(out_buf);
-
-            lrc = lzma_code(&ls, action);
-            if (lrc != LZMA_OK && lrc != LZMA_STREAM_END) {
-                lzma_end(&ls);
+            if (dst == UTILITY_DEFLATE_STREAM_END) {
+                free(def);
+                return UTILITY_MATTER_OK;
+            }
+            if (dst == UTILITY_DEFLATE_NEED_INPUT) {
+                break;
+            }
+            if (dst != UTILITY_DEFLATE_OUT_FULL && dst != UTILITY_DEFLATE_OK) {
+                free(def);
                 return UTILITY_MATTER_ERR_CORRUPT;
             }
+        }
+    }
+}
 
-            written = sizeof(out_buf) - ls.avail_out;
-            if (written > 0) {
-                st = utility_rawmatter_write_all(out, out_buf, written);
+static utility_matter_status_t flux_compress_xz(
+    utility_stream_t *in_stream,
+    utility_stream_t *out_stream
+) {
+    utility_xz_enc_t *enc = (utility_xz_enc_t *)malloc(sizeof(*enc));
+    unsigned char in_buf[FLUX_IN_BUF_SIZE];
+    unsigned char out_buf[FLUX_IN_BUF_SIZE];
+    utility_matter_status_t st = UTILITY_MATTER_OK;
+    int eof = 0;
+
+    if (!enc) {
+        return UTILITY_MATTER_ERR_NOMEM;
+    }
+    utility_xz_enc_init(enc);
+
+    for (;;) {
+        size_t got = 0U;
+        size_t off = 0U;
+
+        if (!eof) {
+            st = utility_rawmatter_read(in_stream, in_buf, sizeof(in_buf), &got);
+            if (st != UTILITY_MATTER_OK) {
+                free(enc);
+                return st;
+            }
+            if (got == 0U) {
+                eof = 1;
+            }
+        }
+
+        for (;;) {
+            size_t in_used = 0U;
+            size_t out_used = 0U;
+            utility_xz_status_t xst = utility_xz_enc_step(
+                enc,
+                in_buf + off,
+                got - off,
+                &in_used,
+                out_buf,
+                sizeof(out_buf),
+                &out_used,
+                eof
+            );
+
+            off += in_used;
+
+            if (out_used > 0U) {
+                st = utility_rawmatter_write_all(out_stream, out_buf, out_used);
                 if (st != UTILITY_MATTER_OK) {
-                    lzma_end(&ls);
+                    free(enc);
                     return st;
                 }
             }
-        } while (ls.avail_out == 0);
 
-    } while (action != LZMA_FINISH);
-
-    lzma_end(&ls);
-    return UTILITY_MATTER_OK;
-}
-#endif
-
-#ifdef UTILITY_HAVE_ZSTD
-static utility_matter_status_t compress_zstd(utility_stream_t *in, utility_stream_t *out) {
-    ZSTD_CCtx *cctx = ZSTD_createCCtx();
-    unsigned char in_buf[16384];
-    unsigned char out_buf[16384];
-    size_t got = 0;
-    utility_matter_status_t st;
-    ZSTD_EndDirective mode;
-
-    if (!cctx) return UTILITY_MATTER_ERR_NOMEM;
-
-    do {
-        st = utility_rawmatter_read(in, in_buf, sizeof(in_buf), &got);
-        if (st != UTILITY_MATTER_OK) {
-            ZSTD_freeCCtx(cctx);
-            return st;
-        }
-        mode = (got == 0) ? ZSTD_e_end : ZSTD_e_continue;
-
-        {
-            ZSTD_inBuffer input;
-            int finished = 0;
-            input.src = in_buf;
-            input.size = got;
-            input.pos = 0;
-
-            while (!finished) {
-                ZSTD_outBuffer output;
-                size_t remaining;
-                output.dst = out_buf;
-                output.size = sizeof(out_buf);
-                output.pos = 0;
-
-                remaining = ZSTD_compressStream2(cctx, &output, &input, mode);
-                if (ZSTD_isError(remaining)) {
-                    ZSTD_freeCCtx(cctx);
-                    return UTILITY_MATTER_ERR_CORRUPT;
-                }
-                if (output.pos > 0) {
-                    st = utility_rawmatter_write_all(out, out_buf, output.pos);
-                    if (st != UTILITY_MATTER_OK) {
-                        ZSTD_freeCCtx(cctx);
-                        return st;
-                    }
-                }
-                if (mode == ZSTD_e_continue) {
-                    finished = (input.pos == input.size);
-                } else {
-                    finished = (remaining == 0);
-                }
+            if (xst == UTILITY_XZ_STREAM_END) {
+                free(enc);
+                return UTILITY_MATTER_OK;
+            }
+            if (xst == UTILITY_XZ_NEED_INPUT) {
+                break;
+            }
+            if (xst != UTILITY_XZ_OUT_FULL && xst != UTILITY_XZ_OK) {
+                free(enc);
+                return UTILITY_MATTER_ERR_CORRUPT;
             }
         }
-    } while (mode != ZSTD_e_end);
-
-    ZSTD_freeCCtx(cctx);
-    return UTILITY_MATTER_OK;
+    }
 }
-#endif
+
+static utility_matter_status_t flux_compress_zstd(
+    utility_stream_t *in_stream,
+    utility_stream_t *out_stream
+) {
+    utility_zstd_enc_t *enc = (utility_zstd_enc_t *)malloc(sizeof(*enc));
+    unsigned char in_buf[FLUX_IN_BUF_SIZE];
+    unsigned char out_buf[FLUX_IN_BUF_SIZE];
+    utility_matter_status_t st = UTILITY_MATTER_OK;
+    int eof = 0;
+
+    if (!enc) {
+        return UTILITY_MATTER_ERR_NOMEM;
+    }
+    utility_zstd_enc_init(enc);
+
+    for (;;) {
+        size_t got = 0U;
+        size_t off = 0U;
+
+        if (!eof) {
+            st = utility_rawmatter_read(in_stream, in_buf, sizeof(in_buf), &got);
+            if (st != UTILITY_MATTER_OK) {
+                free(enc);
+                return st;
+            }
+            if (got == 0U) {
+                eof = 1;
+            }
+        }
+
+        for (;;) {
+            size_t in_used = 0U;
+            size_t out_used = 0U;
+            utility_zstd_status_t zst = utility_zstd_enc_step(
+                enc,
+                in_buf + off,
+                got - off,
+                &in_used,
+                out_buf,
+                sizeof(out_buf),
+                &out_used,
+                eof
+            );
+
+            off += in_used;
+
+            if (out_used > 0U) {
+                st = utility_rawmatter_write_all(out_stream, out_buf, out_used);
+                if (st != UTILITY_MATTER_OK) {
+                    free(enc);
+                    return st;
+                }
+            }
+
+            if (zst == UTILITY_ZSTD_STREAM_END) {
+                free(enc);
+                return UTILITY_MATTER_OK;
+            }
+            if (zst == UTILITY_ZSTD_NEED_INPUT) {
+                break;
+            }
+            if (zst != UTILITY_ZSTD_OUT_FULL && zst != UTILITY_ZSTD_OK) {
+                free(enc);
+                return UTILITY_MATTER_ERR_CORRUPT;
+            }
+        }
+    }
+}
 
 utility_matter_status_t utility_fluxmatter_compress_stream(
     utility_stream_t *in_stream,
     utility_stream_t *out_stream,
     utility_format_t  fmt
 ) {
-    if (!in_stream || !out_stream) return UTILITY_MATTER_ERR_INVAL;
+    if (!in_stream || !out_stream) {
+        return UTILITY_MATTER_ERR_INVAL;
+    }
 
     if (fmt == UTILITY_FMT_RAW) {
         return utility_rawmatter_copy_stream(in_stream, out_stream, 0, NULL);
     }
 
-#ifdef UTILITY_HAVE_ZLIB
     if (fmt == UTILITY_FMT_GZIP) {
-        return compress_gzip(in_stream, out_stream);
+        return flux_compress_gzip(in_stream, out_stream);
     }
-#endif
 
-#ifdef UTILITY_HAVE_LZMA
     if (fmt == UTILITY_FMT_XZ) {
-        return compress_xz(in_stream, out_stream);
+        return flux_compress_xz(in_stream, out_stream);
     }
-#endif
 
-#ifdef UTILITY_HAVE_ZSTD
     if (fmt == UTILITY_FMT_ZSTD) {
-        return compress_zstd(in_stream, out_stream);
+        return flux_compress_zstd(in_stream, out_stream);
     }
-#endif
 
-    /* Fallback to RAW uncompressed stream if codec macro is missing */
-    return utility_rawmatter_copy_stream(in_stream, out_stream, 0, NULL);
+    return UTILITY_MATTER_ERR_UNSUPPORTED;
 }

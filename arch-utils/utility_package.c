@@ -31,8 +31,7 @@
 #define PATH_MAX 4096
 #endif
 
-/* External global variable for verbose logging */
-extern int g_verbose_mode;
+/* Verbosity is controlled via utility_util_log_verbose() / utility_util_set_verbose() */
 
 /* --- Package Information Management --- */
 

@@ -61,6 +61,9 @@ int utility_util_create_dir_recursive(const char *path, mode_t mode);
 void utility_util_print_columns(const char *items[], int count, const char *prefix);
 const char* utility_util_find_version_separator(const char *s);
 
+void utility_util_set_verbose(int verbose);
+int utility_util_get_verbose(void);
+int utility_log_init_ex(const char *log_dir, const char *timestamp, const char *root_label);
 int utility_log_init(const char *log_dir, const char *timestamp);
 void utility_log_write(const char *level, const char *fmt, ...);
 void utility_log_fail(const char *err_msg, const char *log_dir);

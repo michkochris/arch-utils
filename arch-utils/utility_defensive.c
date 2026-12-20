@@ -13,8 +13,24 @@
 
 #include "utility_portable.h"
 #include "utility_defensive.h"
-#include "utility_utilities.h"
 #include <ctype.h>
+#include <stdarg.h>
+
+static void defensive_err(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    fprintf(stderr, "ERROR: ");
+    vfprintf(stderr, format, args);
+    va_end(args);
+}
+
+static void defensive_sec_blocked(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    fprintf(stderr, "SECURITY: Blocked ");
+    vfprintf(stderr, format, args);
+    va_end(args);
+}
 
 /* Memory debugging globals */
 #ifdef UTILITY_DEBUG_MEMORY
@@ -29,13 +45,13 @@ void* utility_secure_malloc(size_t size) {
 
     /* Validate size */
     if (size == 0) {
-        utility_util_error("Attempted to allocate 0 bytes\n");
+        defensive_err("Attempted to allocate 0 bytes\n");
         errno = EINVAL;
         return NULL;
     }
     
     if (size > UTILITY_MAX_ALLOC_SIZE) {
-        utility_util_error("Allocation size %lu exceeds maximum %d bytes\n",
+        defensive_err("Allocation size %lu exceeds maximum %d bytes\n",
                           (unsigned long)size, UTILITY_MAX_ALLOC_SIZE);
         errno = ENOMEM;
         return NULL;
@@ -46,7 +62,7 @@ void* utility_secure_malloc(size_t size) {
     ptr = malloc(size);
     if (!ptr) {
         int err = ENOMEM;
-        utility_util_error("Failed to allocate %lu bytes (errno: %d)\n", (unsigned long)size, err);
+        defensive_err("Failed to allocate %lu bytes (errno: %d)\n", (unsigned long)size, err);
         return NULL;
     }
     
@@ -69,14 +85,14 @@ void* utility_secure_calloc(size_t count, size_t size) {
 
     /* Check for overflow */
     if (count > 0 && size > SIZE_MAX / count) {
-        utility_util_error("Integer overflow in calloc: %lu * %lu\n", (unsigned long)count, (unsigned long)size);
+        defensive_err("Integer overflow in calloc: %lu * %lu\n", (unsigned long)count, (unsigned long)size);
         errno = ENOMEM;
         return NULL;
     }
     
     total_size = count * size;
     if (total_size > UTILITY_MAX_ALLOC_SIZE) {
-        utility_util_error("Calloc size %lu exceeds maximum %d bytes\n",
+        defensive_err("Calloc size %lu exceeds maximum %d bytes\n",
                           (unsigned long)total_size, UTILITY_MAX_ALLOC_SIZE);
         errno = ENOMEM;
         return NULL;
@@ -84,7 +100,7 @@ void* utility_secure_calloc(size_t count, size_t size) {
     
     ptr = calloc(count, size);
     if (!ptr && total_size > 0) {
-        utility_util_error("Failed to calloc %lu elements of %lu bytes\n", (unsigned long)count, (unsigned long)size);
+        defensive_err("Failed to calloc %lu elements of %lu bytes\n", (unsigned long)count, (unsigned long)size);
         return NULL;
     }
     
@@ -102,7 +118,7 @@ void* utility_secure_realloc(void* ptr, size_t new_size) {
     void* new_ptr;
 
     if (new_size > UTILITY_MAX_ALLOC_SIZE) {
-        utility_util_error("Realloc size %lu exceeds maximum %d bytes\n",
+        defensive_err("Realloc size %lu exceeds maximum %d bytes\n",
                           (unsigned long)new_size, UTILITY_MAX_ALLOC_SIZE);
         errno = ENOMEM;
         return NULL;
@@ -110,7 +126,7 @@ void* utility_secure_realloc(void* ptr, size_t new_size) {
     
     new_ptr = realloc(ptr, new_size);
     if (!new_ptr && new_size > 0) {
-        utility_util_error("Failed to realloc to %lu bytes\n", (unsigned long)new_size);
+        defensive_err("Failed to realloc to %lu bytes\n", (unsigned long)new_size);
         return NULL;
     }
     
@@ -126,14 +142,14 @@ char* utility_secure_strdup(const char* str) {
     char* dup;
 
     if (!str) {
-        utility_util_error("Attempted to strdup NULL string\n");
+        defensive_err("Attempted to strdup NULL string\n");
         errno = EINVAL;
         return NULL;
     }
     
     len = strlen(str);
     if (len > UTILITY_MAX_STRING_LEN) {
-        utility_util_error("String length %lu exceeds maximum %d\n",
+        defensive_err("String length %lu exceeds maximum %d\n",
                           (unsigned long)len, UTILITY_MAX_STRING_LEN);
         errno = ENOMEM;
         return NULL;
@@ -153,13 +169,13 @@ char* utility_secure_strndup(const char* str, size_t max_len) {
     char* dup;
 
     if (!str) {
-        utility_util_error("Attempted to strndup NULL string\n");
+        defensive_err("Attempted to strndup NULL string\n");
         errno = EINVAL;
         return NULL;
     }
     
     if (max_len > UTILITY_MAX_STRING_LEN) {
-        utility_util_error("Max length %lu exceeds maximum %d\n",
+        defensive_err("Max length %lu exceeds maximum %d\n",
                           (unsigned long)max_len, UTILITY_MAX_STRING_LEN);
         errno = ENOMEM;
         return NULL;
@@ -205,18 +221,18 @@ utility_error_t utility_defensive_secure_strcpy(char* dest, size_t dest_size, co
     size_t src_len;
 
     if (!dest || !src) {
-        utility_util_error("NULL pointer in secure_strcpy\n");
+        defensive_err("NULL pointer in secure_strcpy\n");
         return UTILITY_ERROR_NULL_POINTER;
     }
     
     if (dest_size == 0) {
-        utility_util_error("Zero destination size in secure_strcpy\n");
+        defensive_err("Zero destination size in secure_strcpy\n");
         return UTILITY_ERROR_INVALID_SIZE;
     }
     
     src_len = strlen(src);
     if (src_len >= dest_size) {
-        utility_util_error("Source string too long for destination: %lu >= %lu\n",
+        defensive_err("Source string too long for destination: %lu >= %lu\n",
                           (unsigned long)src_len, (unsigned long)dest_size);
         return UTILITY_ERROR_BUFFER_OVERFLOW;
     }
@@ -230,12 +246,12 @@ utility_error_t utility_secure_strcat(char* dest, size_t dest_size, const char* 
     size_t src_len;
 
     if (!dest || !src) {
-        utility_util_error("NULL pointer in secure_strcat\n");
+        defensive_err("NULL pointer in secure_strcat\n");
         return UTILITY_ERROR_NULL_POINTER;
     }
     
     if (dest_size == 0) {
-        utility_util_error("Zero destination size in secure_strcat\n");
+        defensive_err("Zero destination size in secure_strcat\n");
         return UTILITY_ERROR_INVALID_SIZE;
     }
     
@@ -243,12 +259,12 @@ utility_error_t utility_secure_strcat(char* dest, size_t dest_size, const char* 
     src_len = strlen(src);
     
     if (dest_len >= dest_size) {
-        utility_util_error("Destination already full: %lu >= %lu\n", (unsigned long)dest_len, (unsigned long)dest_size);
+        defensive_err("Destination already full: %lu >= %lu\n", (unsigned long)dest_len, (unsigned long)dest_size);
         return UTILITY_ERROR_BUFFER_OVERFLOW;
     }
     
     if (dest_len + src_len >= dest_size) {
-        utility_util_error("Combined string too long: %lu + %lu >= %lu\n",
+        defensive_err("Combined string too long: %lu + %lu >= %lu\n",
                           (unsigned long)dest_len, (unsigned long)src_len, (unsigned long)dest_size);
         return UTILITY_ERROR_BUFFER_OVERFLOW;
     }
@@ -268,7 +284,7 @@ char* utility_secure_path_concat(const char* dir, const char* file) {
     utility_error_t err;
 
     if (!dir || !file) {
-        utility_util_error("NULL pointer in path concatenation\n");
+        defensive_err("NULL pointer in path concatenation\n");
         return NULL;
     }
     
@@ -286,7 +302,7 @@ char* utility_secure_path_concat(const char* dir, const char* file) {
     file_len = strlen(file);
     
     if (dir_len > UTILITY_MAX_PATH_LEN || file_len > UTILITY_MAX_PATH_LEN) {
-        utility_util_error("Path component too long: dir=%lu, file=%lu (max=%d)\n",
+        defensive_err("Path component too long: dir=%lu, file=%lu (max=%d)\n",
                           (unsigned long)dir_len, (unsigned long)file_len, UTILITY_MAX_PATH_LEN);
         return NULL;
     }
@@ -301,7 +317,7 @@ char* utility_secure_path_concat(const char* dir, const char* file) {
     }
 
     if (is_traversal || strstr(file, "//")) {
-        utility_util_error("Suspicious file path: %s\n", file);
+        defensive_err("Suspicious file path: %s\n", file);
         return NULL;
     }
     
@@ -309,7 +325,7 @@ char* utility_secure_path_concat(const char* dir, const char* file) {
     total_len = dir_len + file_len + (needs_slash ? 1 : 0) + 1;
     
     if (total_len > UTILITY_MAX_PATH_LEN) {
-        utility_util_error("Combined path too long: %lu > %d\n", (unsigned long)total_len, UTILITY_MAX_PATH_LEN);
+        defensive_err("Combined path too long: %lu > %d\n", (unsigned long)total_len, UTILITY_MAX_PATH_LEN);
         return NULL;
     }
     
@@ -347,12 +363,12 @@ char* utility_secure_sprintf(size_t max_len, const char* format, ...) {
     int result;
 
     if (!format) {
-        utility_util_error("NULL format in secure_sprintf\n");
+        defensive_err("NULL format in secure_sprintf\n");
         return NULL;
     }
     
     if (max_len > UTILITY_MAX_STRING_LEN) {
-        utility_util_error("Max length %lu exceeds limit %d\n", (unsigned long)max_len, UTILITY_MAX_STRING_LEN);
+        defensive_err("Max length %lu exceeds limit %d\n", (unsigned long)max_len, UTILITY_MAX_STRING_LEN);
         return NULL;
     }
     
@@ -366,7 +382,7 @@ char* utility_secure_sprintf(size_t max_len, const char* format, ...) {
     va_end(args);
     
     if (result < 0 || (size_t)result > max_len) {
-        utility_util_error("sprintf formatting failed or truncated\n");
+        defensive_err("sprintf formatting failed or truncated\n");
         utility_secure_free((void*)&buffer, max_len + 1);
         return NULL;
     }
@@ -387,7 +403,7 @@ int utility_secure_snprintf(char* dest, size_t dest_size, const char* format, ..
     va_end(args);
 
     if (result < 0 || (size_t)result >= dest_size) {
-        utility_util_error("snprintf formatting failed or truncated\n");
+        defensive_err("snprintf formatting failed or truncated\n");
         if (dest_size > 0) dest[dest_size - 1] = '\0';
         return -1;
     }
@@ -399,7 +415,7 @@ int utility_secure_snprintf(char* dest, size_t dest_size, const char* format, ..
 
 utility_error_t utility_validate_pointer(const void* ptr, const char* name) {
     if (!ptr) {
-        utility_util_security_blocked("NULL pointer: %s\n", name ? name : "unknown");
+        defensive_sec_blocked("NULL pointer: %s\n", name ? name : "unknown");
         return UTILITY_ERROR_NULL_POINTER;
     }
     return UTILITY_SUCCESS;
@@ -414,7 +430,7 @@ utility_error_t utility_validate_string(const char* str, size_t max_len, const c
     
     len = strlen(str);
     if (len > max_len) {
-        utility_util_error("String %s too long: %lu > %lu\n",
+        defensive_err("String %s too long: %lu > %lu\n",
                           name ? name : "unknown", (unsigned long)len, (unsigned long)max_len);
         return UTILITY_ERROR_SIZE_LIMIT;
     }
@@ -424,7 +440,7 @@ utility_error_t utility_validate_string(const char* str, size_t max_len, const c
 
 utility_error_t utility_validate_size(size_t size, size_t max_size, const char* name) {
     if (size > max_size) {
-        utility_util_error("Size %s too large: %lu > %lu\n",
+        defensive_err("Size %s too large: %lu > %lu\n",
                           name ? name : "unknown", (unsigned long)size, (unsigned long)max_size);
         return UTILITY_ERROR_SIZE_LIMIT;
     }
@@ -433,12 +449,12 @@ utility_error_t utility_validate_size(size_t size, size_t max_size, const char* 
 
 utility_error_t utility_validate_file_count(int count) {
     if (count < 0) {
-        utility_util_error("Negative file count: %d\n", count);
+        defensive_err("Negative file count: %d\n", count);
         return UTILITY_ERROR_INVALID_INPUT;
     }
     
     if (count > UTILITY_MAX_FILE_COUNT) {
-        utility_util_error("File count too large: %d > %d\n", count, UTILITY_MAX_FILE_COUNT);
+        defensive_err("File count too large: %d > %d\n", count, UTILITY_MAX_FILE_COUNT);
         return UTILITY_ERROR_SIZE_LIMIT;
     }
     
@@ -455,21 +471,21 @@ utility_error_t utility_validate_path(const char* path) {
     if (strstr(path, "..")) {
         if (strcmp(path, "..") == 0 || strncmp(path, "../", 3) == 0 ||
             strstr(path, "/../") != NULL) {
-            utility_util_security_blocked("path traversal attempt: %s\n", path);
+            defensive_sec_blocked("path traversal attempt: %s\n", path);
             return UTILITY_ERROR_INVALID_INPUT;
         }
 
         {
             size_t plen = strlen(path);
             if (plen >= 3 && strcmp(path + plen - 3, "/..") == 0) {
-                utility_util_security_blocked("path traversal attempt: %s\n", path);
+                defensive_sec_blocked("path traversal attempt: %s\n", path);
                 return UTILITY_ERROR_INVALID_INPUT;
             }
         }
     }
     
     if (strstr(path, "//")) {
-        utility_util_security_blocked("multiple slashes in path: %s\n", path);
+        defensive_sec_blocked("multiple slashes in path: %s\n", path);
         return UTILITY_ERROR_INVALID_INPUT;
     }
 
@@ -490,31 +506,31 @@ char* utility_secure_read_file(const char* filepath, size_t max_size, size_t* ou
     }
     
     if (max_size > UTILITY_MAX_ALLOC_SIZE) {
-        utility_util_error("Max file size %lu exceeds limit %d\n", (unsigned long)max_size, UTILITY_MAX_ALLOC_SIZE);
+        defensive_err("Max file size %lu exceeds limit %d\n", (unsigned long)max_size, UTILITY_MAX_ALLOC_SIZE);
         return NULL;
     }
     
     file = fopen(filepath, "rb");
     if (!file) {
-        utility_util_error("Failed to open file: %s (errno: %d)\n", filepath, errno);
+        defensive_err("Failed to open file: %s (errno: %d)\n", filepath, errno);
         return NULL;
     }
     
     if (fseek(file, 0, SEEK_END) != 0) {
-        utility_util_error("Failed to seek to end of file: %s\n", filepath);
+        defensive_err("Failed to seek to end of file: %s\n", filepath);
         fclose(file);
         return NULL;
     }
     
     file_size = ftell(file);
     if (file_size < 0) {
-        utility_util_error("Failed to get file size: %s\n", filepath);
+        defensive_err("Failed to get file size: %s\n", filepath);
         fclose(file);
         return NULL;
     }
     
     if ((size_t)file_size > max_size) {
-        utility_util_error("File too large: %ld > %lu\n", file_size, (unsigned long)max_size);
+        defensive_err("File too large: %ld > %lu\n", file_size, (unsigned long)max_size);
         fclose(file);
         return NULL;
     }
@@ -531,7 +547,7 @@ char* utility_secure_read_file(const char* filepath, size_t max_size, size_t* ou
     fclose(file);
     
     if (bytes_read != (size_t)file_size) {
-        utility_util_error("Failed to read complete file: %lu != %ld\n", (unsigned long)bytes_read, file_size);
+        defensive_err("Failed to read complete file: %lu != %ld\n", (unsigned long)bytes_read, file_size);
         utility_secure_free((void*)&buffer, file_size + 1);
         return NULL;
     }
@@ -551,6 +567,8 @@ const char* utility_error_string(utility_error_t error) {
     switch (error) {
         case UTILITY_SUCCESS:
             return "Success";
+        case UTILITY_ERROR:
+            return "General error";
         case UTILITY_ERROR_NULL_POINTER:
             return "NULL pointer error";
         case UTILITY_ERROR_INVALID_SIZE:
@@ -563,6 +581,20 @@ const char* utility_error_string(utility_error_t error) {
             return "Invalid input error";
         case UTILITY_ERROR_SIZE_LIMIT:
             return "Size limit exceeded error";
+        case UTILITY_ERR_NOT_IMPLEMENTED:
+            return "Not implemented";
+        case UTILITY_ERR_LIVE_ROOT_BLOCKED:
+            return "Live root '/' blocked without explicit opt-in";
+        case UTILITY_ERR_ARCH_MISMATCH:
+            return "Architecture mismatch";
+        case UTILITY_ERR_PROTOCOL:
+            return "Protocol framing error";
+        case UTILITY_ERR_TRUNCATED:
+            return "Stream truncated before EOF";
+        case UTILITY_ERR_CHECKSUM:
+            return "Checksum verification failed";
+        case UTILITY_ERR_NET:
+            return "Network transport error";
         default:
             return "Unknown error";
     }
