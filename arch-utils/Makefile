@@ -37,8 +37,8 @@ BIN_DIR     = $(INSTALL_DIR)/bin
 LIB_DIR     = $(INSTALL_DIR)/lib
 INC_DIR     = $(INSTALL_DIR)/include
 
-# Pure ANSI C89 Layer 0 canonical source inventory (28 zero-dependency modules)
-C_SOURCES = utility_config.c utility_state.c utility_stream.c utility_http_fsm.c utility_net.c \
+# Pure ANSI C89 Layer 0 canonical source inventory (30 zero-dependency modules)
+C_SOURCES = utility_config.c utility_state.c utility_stream.c utility_http_fsm.c utility_net.c utility_h2.c utility_h3.c \
             utility_tri_pkg.c utility_tri_pkg_deb.c utility_tri_pkg_rpm.c utility_tri_pkg_alpm.c \
             utility_digestion.c utility_defensive.c utility_host.c utility_antimatter.c \
             utility_deflate.c utility_xz.c utility_zstd.c \

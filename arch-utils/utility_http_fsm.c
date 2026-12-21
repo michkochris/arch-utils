@@ -384,6 +384,12 @@ static utility_error_t http_handle_header_line(utility_http_fsm_t *fsm, char *li
         memcpy(fsm->location, val, l + 1);
     } else if (utility_http_ascii_ieq(name, "Content-Range")) {
         http_parse_content_range(fsm, val);
+    } else if (utility_http_ascii_ieq(name, "Alt-Svc")) {
+        size_t l = strlen(val);
+        if (l < sizeof(fsm->alt_svc)) {
+            memcpy(fsm->alt_svc, val, l + 1);
+            fsm->has_alt_svc = 1;
+        }
     }
 
     if (fsm->header_cb) {
@@ -925,6 +931,172 @@ utility_error_t utility_http_format_request(
 
     if (out_len) {
         *out_len = pos;
+    }
+    return UTILITY_SUCCESS;
+}
+
+utility_error_t utility_http_parse_altsvc(
+    const char *header_val,
+    uint16_t default_port,
+    utility_http_altsvc_t *out,
+    size_t max_out,
+    size_t *out_count
+) {
+    const char *p;
+    size_t count = 0;
+
+    if (out_count) {
+        *out_count = 0;
+    }
+    if (!header_val || !out || max_out == 0) {
+        return UTILITY_ERROR_NULL_POINTER;
+    }
+
+    p = header_val;
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    if (utility_http_ascii_ieq(p, "clear")) {
+        memset(&out[0], 0, sizeof(out[0]));
+        out[0].is_clear = 1;
+        if (out_count) {
+            *out_count = 1;
+        }
+        return UTILITY_SUCCESS;
+    }
+
+    while (*p != '\0' && count < max_out) {
+        utility_http_altsvc_t entry;
+        const char *proto_s;
+        size_t proto_len;
+        const char *auth_s;
+        const char *auth_e;
+        const char *colon;
+
+        while (*p == ' ' || *p == '\t' || *p == ',') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+
+        memset(&entry, 0, sizeof(entry));
+        entry.max_age_sec = 86400U; /* RFC 7838 §3.1 default 24h */
+        entry.port = default_port;
+
+        proto_s = p;
+        while (*p != '\0' && *p != '=' && *p != ',' && *p != ';') {
+            p++;
+        }
+        proto_len = (size_t)(p - proto_s);
+        if (*p != '=' || proto_len == 0 || proto_len >= sizeof(entry.proto_id)) {
+            while (*p != '\0' && *p != ',') {
+                p++;
+            }
+            continue;
+        }
+        memcpy(entry.proto_id, proto_s, proto_len);
+        entry.proto_id[proto_len] = '\0';
+        p++; /* skip '=' */
+
+        if (*p != '"') {
+            while (*p != '\0' && *p != ',') {
+                p++;
+            }
+            continue;
+        }
+        p++; /* skip opening '"' */
+        auth_s = p;
+        while (*p != '\0' && *p != '"') {
+            p++;
+        }
+        if (*p != '"') {
+            break;
+        }
+        auth_e = p;
+        p++; /* skip closing '"' */
+
+        /* Parse "[host]:port" inside quotes */
+        colon = NULL;
+        {
+            const char *scan = auth_e;
+            while (scan > auth_s) {
+                scan--;
+                if (*scan == ':') {
+                    colon = scan;
+                    break;
+                }
+            }
+        }
+        if (colon && colon + 1 < auth_e) {
+            size_t hlen = (size_t)(colon - auth_s);
+            unsigned long port_v = 0;
+            const char *pp = colon + 1;
+            int valid_port = 1;
+
+            if (hlen > 0 && hlen < sizeof(entry.host)) {
+                memcpy(entry.host, auth_s, hlen);
+                entry.host[hlen] = '\0';
+            }
+            while (pp < auth_e) {
+                if (*pp < '0' || *pp > '9') {
+                    valid_port = 0;
+                    break;
+                }
+                port_v = port_v * 10UL + (unsigned long)(*pp - '0');
+                if (port_v > 65535UL) {
+                    valid_port = 0;
+                    break;
+                }
+                pp++;
+            }
+            if (valid_port && port_v > 0 && port_v <= 65535UL) {
+                entry.port = (uint16_t)port_v;
+            }
+        }
+
+        /* Parse optional semicolon parameters (e.g. ; ma=2592000) */
+        while (*p != '\0' && *p != ',') {
+            if (*p == ';') {
+                const char *pk;
+                size_t pk_len;
+                p++;
+                while (*p == ' ' || *p == '\t') {
+                    p++;
+                }
+                pk = p;
+                while (*p != '\0' && *p != '=' && *p != ';' && *p != ',') {
+                    p++;
+                }
+                pk_len = (size_t)(p - pk);
+                if (*p == '=') {
+                    p++;
+                    if (pk_len == 2 &&
+                        http_ascii_lower((unsigned char)pk[0]) == 'm' &&
+                        http_ascii_lower((unsigned char)pk[1]) == 'a') {
+                        unsigned long ma = 0;
+                        while (*p >= '0' && *p <= '9') {
+                            if (ma < 429496729UL) {
+                                ma = ma * 10UL + (unsigned long)(*p - '0');
+                            }
+                            p++;
+                        }
+                        entry.max_age_sec = (uint32_t)ma;
+                    }
+                    while (*p != '\0' && *p != ';' && *p != ',') {
+                        p++;
+                    }
+                }
+            } else {
+                p++;
+            }
+        }
+
+        out[count++] = entry;
+    }
+
+    if (out_count) {
+        *out_count = count;
     }
     return UTILITY_SUCCESS;
 }

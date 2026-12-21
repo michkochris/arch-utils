@@ -25,6 +25,16 @@ extern "C" {
 #define UTILITY_HTTP_HOST_MAX       256
 #define UTILITY_HTTP_PATH_MAX      1024
 #define UTILITY_HTTP_SCHEME_MAX      16
+#define UTILITY_HTTP_ALTSVC_MAX     256
+
+/* RFC 7838 Alt-Svc parsed entry (e.g. h3=":443"; ma=2592000, h2c=":8080") */
+typedef struct {
+    char     proto_id[16];
+    char     host[UTILITY_HTTP_HOST_MAX];
+    uint16_t port;
+    uint32_t max_age_sec;
+    int      is_clear;
+} utility_http_altsvc_t;
 
 typedef enum {
     UTILITY_HTTP_ST_STATUS_LINE     = 0,
@@ -81,6 +91,8 @@ typedef struct {
     int                       header_count;
     int                       sink_flushed;
     char                      location[UTILITY_HTTP_LOCATION_MAX];
+    char                      alt_svc[UTILITY_HTTP_ALTSVC_MAX];
+    int                       has_alt_svc;
     char                      line_buf[UTILITY_HTTP_LINE_MAX];
     size_t                    line_len;
     utility_sink_fn           body_sink;
@@ -157,6 +169,15 @@ utility_error_t utility_http_format_request(
     size_t extra_header_count,
     uint64_t range_start,
     int keep_alive
+);
+
+/* Parse RFC 7838 Alt-Svc field value into up to max_out entries. */
+utility_error_t utility_http_parse_altsvc(
+    const char *header_val,
+    uint16_t default_port,
+    utility_http_altsvc_t *out,
+    size_t max_out,
+    size_t *out_count
 );
 
 #ifdef __cplusplus

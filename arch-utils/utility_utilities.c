@@ -21,6 +21,7 @@
 #include "utility_fluxmatter.h"
 #include "utility_submatter.h"
 #include "utility_rawmatter.h"
+#include "utility_voidmatter.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1141,11 +1142,14 @@ int utility_util_create_deb(const char *source_dir, const char *output_deb) {
     char *abs_source;
     char *control_dir;
     char *data_dir;
+    char stage_root[PATH_MAX];
+    char stage_data[PATH_MAX];
+    int used_stage_data = 0;
     char cwd[PATH_MAX];
-    char *deb_bin_path;
+    char deb_bin_path[PATH_MAX];
+    char control_tar[PATH_MAX];
+    char data_tar[PATH_MAX];
     FILE *f;
-    char *control_tar;
-    char *data_tar;
     char *abs_output;
     const char *member_paths[3];
     utility_matter_status_t st;
@@ -1165,23 +1169,60 @@ int utility_util_create_deb(const char *source_dir, const char *output_deb) {
 
     utility_util_log_verbose("Building .deb package: %s from %s\n", output_deb, abs_source);
 
+    snprintf(stage_root, sizeof(stage_root), "/tmp/runepkg_build_%ld", (long)getpid());
+    utility_util_create_dir_recursive(stage_root, 0700);
+
     control_dir = utility_util_concat_path(abs_source, "control");
     if (!utility_util_file_exists(control_dir)) {
         free(control_dir);
         control_dir = utility_util_concat_path(abs_source, "DEBIAN");
     }
 
-    data_dir = utility_util_concat_path(abs_source, "data");
-
     if (!utility_util_file_exists(control_dir)) {
         utility_util_error("Control directory not found (expected 'control/' or 'DEBIAN/'): %s\n", abs_source);
-        free(control_dir); free(data_dir); free(abs_source);
+        free(control_dir); free(abs_source);
         return -1;
     }
+
+    data_dir = utility_util_concat_path(abs_source, "data");
     if (!utility_util_file_exists(data_dir)) {
-        utility_util_error("Data directory not found: %s\n", data_dir);
-        free(control_dir); free(data_dir); free(abs_source);
-        return -1;
+        /* Standard dpkg-deb -b layout: payload sits directly in abs_source alongside DEBIAN/ */
+        DIR *d;
+        struct dirent *ent;
+        free(data_dir);
+        snprintf(stage_data, sizeof(stage_data), "%s/payload", stage_root);
+        utility_util_create_dir_recursive(stage_data, 0755);
+        used_stage_data = 1;
+        d = opendir(abs_source);
+        if (d) {
+            while ((ent = readdir(d)) != NULL) {
+                char *src_child;
+                char *dst_child;
+                struct stat cst;
+                if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+                if (strcmp(ent->d_name, "DEBIAN") == 0 || strcmp(ent->d_name, "control") == 0) continue;
+                src_child = utility_util_concat_path(abs_source, ent->d_name);
+                dst_child = utility_util_concat_path(stage_data, ent->d_name);
+                if (src_child && dst_child && lstat(src_child, &cst) == 0) {
+                    if (S_ISDIR(cst.st_mode)) {
+                        utility_util_copy_dir_recursive(src_child, dst_child);
+                    } else if (S_ISLNK(cst.st_mode)) {
+                        char lbuf[PATH_MAX];
+                        ssize_t llen = readlink(src_child, lbuf, sizeof(lbuf) - 1);
+                        if (llen >= 0) {
+                            lbuf[llen] = '\0';
+                            symlink(lbuf, dst_child);
+                        }
+                    } else {
+                        utility_util_copy_file(src_child, dst_child);
+                    }
+                }
+                free(src_child);
+                free(dst_child);
+            }
+            closedir(d);
+        }
+        data_dir = strdup(stage_data);
     }
 
     if (!getcwd(cwd, sizeof(cwd))) {
@@ -1191,11 +1232,11 @@ int utility_util_create_deb(const char *source_dir, const char *output_deb) {
     }
 
     /* 1. Create debian-binary */
-    deb_bin_path = utility_util_concat_path(abs_source, "debian-binary");
+    snprintf(deb_bin_path, sizeof(deb_bin_path), "%s/debian-binary", stage_root);
     f = fopen(deb_bin_path, "w");
     if (!f) {
         perror("fopen debian-binary");
-        free(control_dir); free(data_dir); free(deb_bin_path); free(abs_source);
+        free(control_dir); free(data_dir); free(abs_source);
         return -1;
     }
     fprintf(f, "2.0\n");
@@ -1208,25 +1249,25 @@ int utility_util_create_deb(const char *source_dir, const char *output_deb) {
     }
 
     /* 2. Create control.tar.gz (or control.tar) */
-    control_tar = utility_util_concat_path(abs_source,
+    snprintf(control_tar, sizeof(control_tar), "%s/%s", stage_root,
         (control_fmt == UTILITY_FMT_GZIP) ? "control.tar.gz" : "control.tar");
 
     st = create_tar_compressed(control_dir, control_tar, control_fmt);
     if (st != UTILITY_MATTER_OK) {
         utility_util_error("Failed to create %s: %s\n", control_tar, utility_matter_strerror(st));
-        free(control_dir); free(data_dir); free(deb_bin_path); free(control_tar); free(abs_source);
+        free(control_dir); free(data_dir); free(abs_source);
         return -1;
     }
 
     /* 3. Create data.tar.xz (or data.tar.gz / data.tar) */
-    data_tar = utility_util_concat_path(abs_source,
+    snprintf(data_tar, sizeof(data_tar), "%s/%s", stage_root,
         (data_fmt == UTILITY_FMT_XZ) ? "data.tar.xz" :
         (data_fmt == UTILITY_FMT_GZIP) ? "data.tar.gz" : "data.tar");
 
     st = create_tar_compressed(data_dir, data_tar, data_fmt);
     if (st != UTILITY_MATTER_OK) {
         utility_util_error("Failed to create %s: %s\n", data_tar, utility_matter_strerror(st));
-        free(control_dir); free(data_dir); free(deb_bin_path); free(control_tar); free(data_tar); free(abs_source);
+        free(control_dir); free(data_dir); free(abs_source);
         return -1;
     }
 
@@ -1240,19 +1281,28 @@ int utility_util_create_deb(const char *source_dir, const char *output_deb) {
     st = utility_darkmatter_create_ar(abs_output, member_paths, 3);
     if (st != UTILITY_MATTER_OK) {
         utility_util_error("Failed to assemble %s: %s\n", abs_output, utility_matter_strerror(st));
-        free(control_dir); free(data_dir); free(deb_bin_path); free(control_tar); free(data_tar); free(abs_output); free(abs_source);
+        free(control_dir); free(data_dir); free(abs_output); free(abs_source);
         return -1;
     }
 
     unlink(deb_bin_path);
     unlink(control_tar);
     unlink(data_tar);
+    if (used_stage_data) {
+        utility_rm_opts_t rmo;
+        memset(&rmo, 0, sizeof(rmo));
+        rmo.recursive = 1;
+        rmo.force = 1;
+        utility_voidmatter_remove(&rmo, stage_root);
+    } else {
+        rmdir(stage_root);
+    }
 
     utility_util_log_verbose(".deb package built successfully via native C89 matter: %s\n", abs_output);
 
     (void)abs_output;
 
-    free(control_dir); free(data_dir); free(deb_bin_path); free(control_tar); free(data_tar); free(abs_output); free(abs_source);
+    free(control_dir); free(data_dir); free(abs_output); free(abs_source);
     return 0;
 }
 

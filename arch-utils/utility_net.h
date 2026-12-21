@@ -98,6 +98,40 @@ typedef struct {
     utility_error_t  result;
 } utility_dl_job_t;
 
+/* Pluggable TLS 1.3 / QUIC provider vtable (zero crypto deps in Layer 0) */
+typedef struct {
+    const char *name;
+    int         supports_http2; /* ALPN h2 */
+    int         supports_http3; /* QUIC h3 */
+    utility_error_t (*connect)(
+        int sock_fd,
+        const char *sni_host,
+        utility_proto_t desired_proto,
+        int timeout_ms,
+        void **out_tls_ctx,
+        utility_proto_t *out_alpn_proto
+    );
+    long (*read)(void *tls_ctx, void *buf, size_t len, int *out_would_block);
+    long (*write)(void *tls_ctx, const void *buf, size_t len, int *out_would_block);
+    void (*close)(void *tls_ctx);
+} utility_tls_driver_t;
+
+/* Non-blocking transport handle shared by HTTP/1.1 and HTTP/2 engines */
+typedef struct {
+    int                         fd;
+    const utility_tls_driver_t *tls;
+    void                       *tls_ctx;
+} utility_net_io_t;
+
+/* Per-session connection pool observability (zero printf in Layer 0) */
+typedef struct {
+    uint32_t pool_hits;
+    uint32_t pool_misses;
+    uint32_t stale_retries;
+    uint32_t idle_sockets;
+    uint32_t altsvc_entries;
+} utility_net_pool_stats_t;
+
 /* Session lifecycle */
 utility_net_session_t *utility_net_session_create(
     const utility_tri_cfg_t *cfg,
@@ -106,10 +140,29 @@ utility_net_session_t *utility_net_session_create(
 void utility_net_session_destroy(utility_net_session_t *session);
 const utility_tri_cfg_t *utility_net_session_config(const utility_net_session_t *session);
 utility_proto_t utility_net_session_proto(const utility_net_session_t *session);
+void utility_net_session_set_tls_driver(
+    utility_net_session_t *session,
+    const utility_tls_driver_t *tls_driver
+);
+void utility_net_session_get_stats(
+    const utility_net_session_t *session,
+    utility_net_pool_stats_t *out_stats
+);
+int utility_net_session_lookup_altsvc(
+    const utility_net_session_t *session,
+    const char *host,
+    uint16_t port,
+    utility_proto_t *out_proto,
+    uint16_t *out_alt_port
+);
 
-/* Tier 3 driver registration (pass NULL to restore built-in C89 pthread driver) */
+/* Tier 3 full driver override (pass NULL to restore built-in C89 pthread driver) */
 void utility_net_register_driver(const utility_net_driver_t *driver);
 const utility_net_driver_t *utility_net_active_driver(void);
+
+/* Global default pluggable TLS 1.3 driver (pass NULL to disable TLS) */
+void utility_net_register_tls_driver(const utility_tls_driver_t *tls_driver);
+const utility_tls_driver_t *utility_net_active_tls_driver(void);
 
 /* Execute a single HTTP request synchronously */
 utility_error_t utility_net_execute(
@@ -118,7 +171,7 @@ utility_error_t utility_net_execute(
     utility_net_resp_t *resp
 );
 
-/* Execute N HTTP requests concurrently using session's pthread worker pool */
+/* Execute N HTTP requests concurrently using session's pthread pool or H2 mux */
 utility_error_t utility_net_execute_batch(
     utility_net_session_t *session,
     const utility_net_req_t *reqs,

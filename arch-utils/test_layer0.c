@@ -15,6 +15,8 @@
 #include "utility_stream.h"
 #include "utility_http_fsm.h"
 #include "utility_net.h"
+#include "utility_h2.h"
+#include "utility_h3.h"
 #include "utility_tri_pkg.h"
 #include "utility_digestion.h"
 #include "utility_deflate.h"
@@ -255,6 +257,394 @@ static void *loopback_worker(void *arg) {
 static const utility_sm_rule_t g_test_sm_rules[] = {
     { 0, 1, 1, NULL },
     { 1, 2, 2, NULL }
+};
+
+/* --- Helpers for Tests 13-17 (Keep-Alive, Alt-Svc, HTTP/2, HTTP/3, TLS VTable) --- */
+
+static int l0_bind_loopback_tcp(uint16_t *out_port) {
+    int lfd;
+    struct sockaddr_in addr;
+    socklen_t alen = (socklen_t)sizeof(addr);
+    int opt = 1;
+
+    lfd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(lfd >= 0);
+    (void)setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &opt, (socklen_t)sizeof(opt));
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(lfd, 8) == 0);
+    assert(getsockname(lfd, (struct sockaddr *)&addr, &alen) == 0);
+    *out_port = ntohs(addr.sin_port);
+    return lfd;
+}
+
+static int l0_read_http_req(int fd, char *buf, size_t cap) {
+    size_t used = 0;
+    while (used + 1 < cap) {
+        ssize_t n = recv(fd, buf + used, cap - 1 - used, 0);
+        if (n <= 0) {
+            return (int)used;
+        }
+        used += (size_t)n;
+        buf[used] = '\0';
+        if (strstr(buf, "\r\n\r\n") != NULL) {
+            return (int)used;
+        }
+    }
+    return (int)used;
+}
+
+static int l0_read_exact(int fd, unsigned char *buf, size_t len) {
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = recv(fd, buf + got, len - got, 0);
+        if (n <= 0) {
+            return -1;
+        }
+        got += (size_t)n;
+    }
+    return 0;
+}
+
+static int l0_write_all(int fd, const void *buf, size_t len) {
+    const unsigned char *p = (const unsigned char *)buf;
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = send(fd, p + sent, len - sent, 0);
+        if (n <= 0) {
+            return -1;
+        }
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+/* TEST 13 Keep-Alive + Stale-FIN Loopback Server */
+typedef struct {
+    int listen_fd;
+    int accepted_conns;
+} ka_srv_t;
+
+static void *ka_loopback_worker(void *arg) {
+    ka_srv_t *srv = (ka_srv_t *)arg;
+    char req_buf[1024];
+    int cfd;
+
+    /* Connection 1: serve 3 keep-alive requests, then drop 4th with FIN (0-byte EOF) */
+    cfd = accept(srv->listen_fd, NULL, NULL);
+    if (cfd >= 0) {
+        int r;
+        srv->accepted_conns++;
+        for (r = 1; r <= 3; r++) {
+            char resp[256];
+            if (l0_read_http_req(cfd, req_buf, sizeof(req_buf)) <= 0) break;
+            sprintf(resp,
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: keep-alive\r\n\r\nreq-%d",
+                r);
+            (void)l0_write_all(cfd, resp, strlen(resp));
+        }
+        /* Wait for 4th request on reused socket, then close without replying (stale FIN race) */
+        (void)l0_read_http_req(cfd, req_buf, sizeof(req_buf));
+        close(cfd);
+    }
+
+    /* Connection 2: receive auto-retried 4th request and answer cleanly */
+    cfd = accept(srv->listen_fd, NULL, NULL);
+    if (cfd >= 0) {
+        const char *resp4 =
+            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nreq-4-ok!";
+        srv->accepted_conns++;
+        if (l0_read_http_req(cfd, req_buf, sizeof(req_buf)) > 0) {
+            (void)l0_write_all(cfd, resp4, strlen(resp4));
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+/* TEST 14 Alt-Svc Loopback Server */
+typedef struct {
+    int listen_fd;
+} altsvc_srv_t;
+
+static void *altsvc_loopback_worker(void *arg) {
+    altsvc_srv_t *srv = (altsvc_srv_t *)arg;
+    char req_buf[1024];
+    int cfd = accept(srv->listen_fd, NULL, NULL);
+    if (cfd >= 0) {
+        const char *r1 =
+            "HTTP/1.1 200 OK\r\n"
+            "Alt-Svc: h3=\":443\"; ma=3600, h2c=\":8080\"; ma=600\r\n"
+            "Content-Length: 2\r\n"
+            "Connection: keep-alive\r\n\r\n"
+            "ok";
+        const char *r2 =
+            "HTTP/1.1 200 OK\r\n"
+            "Alt-Svc: clear\r\n"
+            "Content-Length: 7\r\n"
+            "Connection: close\r\n\r\n"
+            "cleared";
+        if (l0_read_http_req(cfd, req_buf, sizeof(req_buf)) > 0) {
+            (void)l0_write_all(cfd, r1, strlen(r1));
+        }
+        if (l0_read_http_req(cfd, req_buf, sizeof(req_buf)) > 0) {
+            (void)l0_write_all(cfd, r2, strlen(r2));
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+/* TEST 15 & 17 Minimal RFC 9113 Loopback HTTP/2 Server */
+typedef struct {
+    int      listen_fd;
+    int      mode; /* 0 = 4-stream mux (max_concurrent=2), 1 = GOAWAY, 2 = 1-stream TLS ALPN */
+    int      accepted_conns;
+    int      preface_ok;
+    uint32_t max_seen_concurrent;
+} h2_srv_t;
+
+static void h2_srv_send_frame(
+    int fd,
+    uint8_t type,
+    uint8_t flags,
+    uint32_t stream_id,
+    const unsigned char *payload,
+    uint32_t len
+) {
+    utility_h2_frame_hdr_t hdr;
+    unsigned char raw[UTILITY_H2_FRAME_HDR_LEN];
+    hdr.length = len;
+    hdr.type = type;
+    hdr.flags = flags;
+    hdr.stream_id = stream_id;
+    utility_h2_encode_frame_hdr(raw, &hdr);
+    (void)l0_write_all(fd, raw, UTILITY_H2_FRAME_HDR_LEN);
+    if (len > 0 && payload) {
+        (void)l0_write_all(fd, payload, len);
+    }
+}
+
+static void *h2_loopback_worker(void *arg) {
+    h2_srv_t *srv = (h2_srv_t *)arg;
+    int cfd;
+    unsigned char preface[UTILITY_H2_PREFACE_LEN];
+    unsigned char fhdr_raw[UTILITY_H2_FRAME_HDR_LEN];
+    unsigned char fpay[4096];
+
+    cfd = accept(srv->listen_fd, NULL, NULL);
+    if (cfd < 0) {
+        return NULL;
+    }
+    srv->accepted_conns++;
+
+    if (l0_read_exact(cfd, preface, UTILITY_H2_PREFACE_LEN) != 0) {
+        close(cfd);
+        return NULL;
+    }
+    if (memcmp(preface, UTILITY_H2_PREFACE, UTILITY_H2_PREFACE_LEN) == 0) {
+        srv->preface_ok = 1;
+    }
+
+    /* Send server SETTINGS: SETTINGS_MAX_CONCURRENT_STREAMS (0x03) = 2 */
+    {
+        unsigned char set_pay[6];
+        set_pay[0] = 0x00U;
+        set_pay[1] = 0x03U;
+        set_pay[2] = 0x00U;
+        set_pay[3] = 0x00U;
+        set_pay[4] = 0x00U;
+        set_pay[5] = 0x02U;
+        h2_srv_send_frame(cfd, UTILITY_H2_FRAME_SETTINGS, 0U, 0U, set_pay, 6U);
+    }
+
+    if (srv->mode == 1) {
+        /* Read client SETTINGS and HEADERS, then issue GOAWAY */
+        while (l0_read_exact(cfd, fhdr_raw, UTILITY_H2_FRAME_HDR_LEN) == 0) {
+            utility_h2_frame_hdr_t fh;
+            utility_h2_decode_frame_hdr(fhdr_raw, &fh);
+            if (fh.length > 0 && fh.length <= sizeof(fpay)) {
+                if (l0_read_exact(cfd, fpay, fh.length) != 0) break;
+            }
+            if (fh.type == UTILITY_H2_FRAME_SETTINGS && !(fh.flags & UTILITY_H2_FLAG_ACK)) {
+                h2_srv_send_frame(cfd, UTILITY_H2_FRAME_SETTINGS, UTILITY_H2_FLAG_ACK, 0U, NULL, 0U);
+            } else if (fh.type == UTILITY_H2_FRAME_HEADERS) {
+                unsigned char goaway[8];
+                memset(goaway, 0, sizeof(goaway));
+                h2_srv_send_frame(cfd, UTILITY_H2_FRAME_GOAWAY, 0U, 0U, goaway, 8U);
+                break;
+            }
+        }
+        close(cfd);
+        return NULL;
+    }
+
+    if (srv->mode == 2) {
+        /* Single stream reply for TLS ALPN h2 test */
+        while (l0_read_exact(cfd, fhdr_raw, UTILITY_H2_FRAME_HDR_LEN) == 0) {
+            utility_h2_frame_hdr_t fh;
+            utility_h2_decode_frame_hdr(fhdr_raw, &fh);
+            if (fh.length > 0 && fh.length <= sizeof(fpay)) {
+                if (l0_read_exact(cfd, fpay, fh.length) != 0) break;
+            }
+            if (fh.type == UTILITY_H2_FRAME_SETTINGS && !(fh.flags & UTILITY_H2_FLAG_ACK)) {
+                h2_srv_send_frame(cfd, UTILITY_H2_FRAME_SETTINGS, UTILITY_H2_FLAG_ACK, 0U, NULL, 0U);
+            } else if (fh.type == UTILITY_H2_FRAME_HEADERS) {
+                unsigned char hdr_200 = 0x88U; /* HPACK indexed :status 200 */
+                const char *body = "tls-h2-payload";
+                h2_srv_send_frame(cfd, UTILITY_H2_FRAME_HEADERS, UTILITY_H2_FLAG_END_HEADERS, fh.stream_id, &hdr_200, 1U);
+                h2_srv_send_frame(cfd, UTILITY_H2_FRAME_DATA, UTILITY_H2_FLAG_END_STREAM, fh.stream_id, (const unsigned char *)body, (uint32_t)strlen(body));
+                break;
+            }
+        }
+        close(cfd);
+        return NULL;
+    }
+
+    /* Mode 0: 4 streams multiplexed in 2 waves of 2 (proving MAX_CONCURRENT_STREAMS=2) */
+    {
+        uint32_t active_ids[8];
+        uint32_t active_cnt = 0U;
+        uint32_t served = 0U;
+
+        while (served < 4U && l0_read_exact(cfd, fhdr_raw, UTILITY_H2_FRAME_HDR_LEN) == 0) {
+            utility_h2_frame_hdr_t fh;
+            utility_h2_decode_frame_hdr(fhdr_raw, &fh);
+            if (fh.length > 0 && fh.length <= sizeof(fpay)) {
+                if (l0_read_exact(cfd, fpay, fh.length) != 0) break;
+            }
+            if (fh.type == UTILITY_H2_FRAME_SETTINGS && !(fh.flags & UTILITY_H2_FLAG_ACK)) {
+                h2_srv_send_frame(cfd, UTILITY_H2_FRAME_SETTINGS, UTILITY_H2_FLAG_ACK, 0U, NULL, 0U);
+            } else if (fh.type == UTILITY_H2_FRAME_HEADERS) {
+                if (active_cnt < 8U) {
+                    active_ids[active_cnt++] = fh.stream_id;
+                    if (active_cnt > srv->max_seen_concurrent) {
+                        srv->max_seen_concurrent = active_cnt;
+                    }
+                }
+                /* Once 2 streams are open concurrently, interleave their DATA frames! */
+                if (active_cnt == 2U) {
+                    unsigned char hdr_200 = 0x88U; /* :status: 200 */
+                    char part1_a[16], part2_a[16];
+                    char part1_b[16], part2_b[16];
+                    sprintf(part1_a, "h2-s%u-", (unsigned int)active_ids[0]);
+                    sprintf(part2_a, "done");
+                    sprintf(part1_b, "h2-s%u-", (unsigned int)active_ids[1]);
+                    sprintf(part2_b, "done");
+
+                    h2_srv_send_frame(cfd, UTILITY_H2_FRAME_HEADERS, UTILITY_H2_FLAG_END_HEADERS, active_ids[0], &hdr_200, 1U);
+                    h2_srv_send_frame(cfd, UTILITY_H2_FRAME_HEADERS, UTILITY_H2_FLAG_END_HEADERS, active_ids[1], &hdr_200, 1U);
+
+                    /* Interleaved DATA frames across both active streams */
+                    h2_srv_send_frame(cfd, UTILITY_H2_FRAME_DATA, 0U, active_ids[0], (const unsigned char *)part1_a, (uint32_t)strlen(part1_a));
+                    h2_srv_send_frame(cfd, UTILITY_H2_FRAME_DATA, 0U, active_ids[1], (const unsigned char *)part1_b, (uint32_t)strlen(part1_b));
+                    h2_srv_send_frame(cfd, UTILITY_H2_FRAME_DATA, UTILITY_H2_FLAG_END_STREAM, active_ids[0], (const unsigned char *)part2_a, (uint32_t)strlen(part2_a));
+                    h2_srv_send_frame(cfd, UTILITY_H2_FRAME_DATA, UTILITY_H2_FLAG_END_STREAM, active_ids[1], (const unsigned char *)part2_b, (uint32_t)strlen(part2_b));
+
+                    served += 2U;
+                    active_cnt = 0U;
+                }
+            }
+        }
+    }
+
+    close(cfd);
+    return NULL;
+}
+
+/* TEST 16 QPACK callback collector */
+typedef struct {
+    int count;
+    int saw_method_get;
+    int saw_path_deb;
+    int saw_custom_ua;
+} qpack_obs_t;
+
+static int on_qpack_field(const char *name, const char *value, void *ctx) {
+    qpack_obs_t *obs = (qpack_obs_t *)ctx;
+    obs->count++;
+    if (strcmp(name, ":method") == 0 && strcmp(value, "GET") == 0) obs->saw_method_get = 1;
+    if (strcmp(name, ":path") == 0 && strcmp(value, "/deb") == 0) obs->saw_path_deb = 1;
+    if (strcmp(name, "user-agent") == 0 && strcmp(value, "arch-utils-h3") == 0) obs->saw_custom_ua = 1;
+    return 0;
+}
+
+/* TEST 17 Mock Pluggable TLS 1.3 Driver (ALPN h2 pass-through over loopback fd) */
+typedef struct {
+    int fd;
+} mock_tls_ctx_t;
+
+static int g_mock_tls_connects = 0;
+static char g_mock_tls_last_sni[UTILITY_HTTP_HOST_MAX];
+
+static utility_error_t mock_tls_connect(
+    int sock_fd,
+    const char *sni_host,
+    utility_proto_t desired_proto,
+    int timeout_ms,
+    void **out_tls_ctx,
+    utility_proto_t *out_alpn_proto
+) {
+    mock_tls_ctx_t *ctx;
+    (void)desired_proto;
+    (void)timeout_ms;
+
+    ctx = (mock_tls_ctx_t *)calloc(1, sizeof(*ctx));
+    if (!ctx) {
+        return UTILITY_ERROR_MEMORY_ALLOCATION;
+    }
+    ctx->fd = sock_fd;
+    g_mock_tls_connects++;
+    if (sni_host) {
+        strncpy(g_mock_tls_last_sni, sni_host, sizeof(g_mock_tls_last_sni) - 1);
+        g_mock_tls_last_sni[sizeof(g_mock_tls_last_sni) - 1] = '\0';
+    }
+    *out_tls_ctx = ctx;
+    if (out_alpn_proto) {
+        *out_alpn_proto = UTILITY_PROTO_HTTP2;
+    }
+    return UTILITY_SUCCESS;
+}
+
+static long mock_tls_read(void *tls_ctx, void *buf, size_t len, int *out_would_block) {
+    mock_tls_ctx_t *ctx = (mock_tls_ctx_t *)tls_ctx;
+    ssize_t n;
+    if (out_would_block) *out_would_block = 0;
+    n = recv(ctx->fd, buf, len, 0);
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        if (out_would_block) *out_would_block = 1;
+        return -1;
+    }
+    return (long)n;
+}
+
+static long mock_tls_write(void *tls_ctx, const void *buf, size_t len, int *out_would_block) {
+    mock_tls_ctx_t *ctx = (mock_tls_ctx_t *)tls_ctx;
+    ssize_t n;
+    if (out_would_block) *out_would_block = 0;
+    n = send(ctx->fd, buf, len, 0);
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        if (out_would_block) *out_would_block = 1;
+        return -1;
+    }
+    return (long)n;
+}
+
+static void mock_tls_close(void *tls_ctx) {
+    free(tls_ctx);
+}
+
+static const utility_tls_driver_t g_mock_tls_driver = {
+    "mock-tls13-alpn-h2",
+    1, /* supports_http2 */
+    0, /* supports_http3 */
+    mock_tls_connect,
+    mock_tls_read,
+    mock_tls_write,
+    mock_tls_close
 };
 
 int main(void) {
@@ -905,6 +1295,515 @@ int main(void) {
         free(enc);
     }
 
-    printf("ALL LAYER 0 ARCH-UTILS TESTS PASSED (PHASE 4 ZSTD RFC 8878 VERIFIED)\n");
+    /* TEST 13: Per-Session HTTP/1.1 Keep-Alive Pool Reuse + Guardrail 1 Stale-FIN Retry */
+    {
+        uint16_t port = 0;
+        int lfd = l0_bind_loopback_tcp(&port);
+        ka_srv_t srv;
+        pthread_t tid;
+        utility_tri_cfg_t cfg;
+        utility_net_session_t *sess;
+        utility_net_pool_stats_t st;
+        char url[128];
+        int r;
+
+        memset(&srv, 0, sizeof(srv));
+        srv.listen_fd = lfd;
+        assert(pthread_create(&tid, NULL, ka_loopback_worker, &srv) == 0);
+
+        utility_tri_cfg_init(&cfg);
+        sess = utility_net_session_create(&cfg, UTILITY_PROTO_HTTP1_1);
+        assert(sess != NULL);
+        sprintf(url, "http://127.0.0.1:%u/ka", (unsigned int)port);
+
+        /* Requests 1..3 reuse ONE TCP connection from the session keep-alive pool */
+        for (r = 1; r <= 3; r++) {
+            utility_net_req_t req;
+            utility_net_resp_t resp;
+            utility_mem_sink_t ms;
+            unsigned char body[32];
+            char expected[16];
+
+            memset(&req, 0, sizeof(req));
+            utility_mem_sink_init(&ms, body, sizeof(body));
+            req.method = "GET";
+            req.url = url;
+            req.body_sink = utility_mem_sink_write;
+            req.body_sink_ctx = &ms;
+            assert(utility_net_execute(sess, &req, &resp) == UTILITY_SUCCESS);
+            assert(resp.status_code == 200);
+            sprintf(expected, "req-%d", r);
+            assert(ms.len == 5U && memcmp(body, expected, 5U) == 0);
+        }
+        utility_net_session_get_stats(sess, &st);
+        assert(st.pool_hits == 2U);
+        assert(st.idle_sockets == 1U);
+
+        /* Request 4 hits stale-FIN drop on reused socket -> Guardrail 1 auto-retries once! */
+        {
+            utility_net_req_t req;
+            utility_net_resp_t resp;
+            utility_mem_sink_t ms;
+            unsigned char body[32];
+
+            memset(&req, 0, sizeof(req));
+            utility_mem_sink_init(&ms, body, sizeof(body));
+            req.method = "GET";
+            req.url = url;
+            req.body_sink = utility_mem_sink_write;
+            req.body_sink_ctx = &ms;
+            assert(utility_net_execute(sess, &req, &resp) == UTILITY_SUCCESS);
+            assert(resp.status_code == 200);
+            assert(ms.len == 9U && memcmp(body, "req-4-ok!", 9U) == 0);
+        }
+        utility_net_session_get_stats(sess, &st);
+        assert(st.stale_retries == 1U);
+
+        pthread_join(tid, NULL);
+        assert(srv.accepted_conns == 2);
+        utility_net_session_destroy(sess);
+        close(lfd);
+    }
+
+    /* TEST 14: RFC 7838 Alt-Svc Discovery, Cache Clear & UTILITY_PROTO_AUTO Fallback */
+    {
+        uint16_t port = 0;
+        int lfd = l0_bind_loopback_tcp(&port);
+        altsvc_srv_t srv;
+        pthread_t tid;
+        utility_tri_cfg_t cfg;
+        utility_net_session_t *sess;
+        utility_net_req_t req;
+        utility_net_resp_t resp;
+        utility_proto_t alt_proto = UTILITY_PROTO_AUTO;
+        uint16_t alt_port = 0;
+        char url[128];
+
+        srv.listen_fd = lfd;
+        assert(pthread_create(&tid, NULL, altsvc_loopback_worker, &srv) == 0);
+
+        utility_tri_cfg_init(&cfg);
+        sess = utility_net_session_create(&cfg, UTILITY_PROTO_AUTO);
+        assert(sess != NULL);
+
+        sprintf(url, "http://127.0.0.1:%u/discover", (unsigned int)port);
+        memset(&req, 0, sizeof(req));
+        req.url = url;
+        assert(utility_net_execute(sess, &req, &resp) == UTILITY_SUCCESS);
+        assert(resp.negotiated_proto == UTILITY_PROTO_HTTP1_1);
+        assert(utility_net_session_lookup_altsvc(sess, "127.0.0.1", port, &alt_proto, &alt_port) == 1);
+        assert(alt_proto == UTILITY_PROTO_HTTP3 && alt_port == 443U);
+
+        sprintf(url, "http://127.0.0.1:%u/clear", (unsigned int)port);
+        memset(&req, 0, sizeof(req));
+        req.url = url;
+        assert(utility_net_execute(sess, &req, &resp) == UTILITY_SUCCESS);
+        assert(utility_net_session_lookup_altsvc(sess, "127.0.0.1", port, &alt_proto, &alt_port) == 0);
+
+        pthread_join(tid, NULL);
+        utility_net_session_destroy(sess);
+        close(lfd);
+    }
+
+    /* TEST 15: Clean-Room HTTP/2 (HPACK Huffman + FIFO + §4.4, Live Loopback Mux + SETTINGS Pacing + GOAWAY) */
+    {
+        /* 15A: HPACK Huffman (RFC 7541 Appendix C.4.1) + FIFO Eviction + §4.4 Oversize Clear */
+        {
+            static const unsigned char huff_host[] = {
+                0xF1U, 0xE3U, 0xC2U, 0xE5U, 0xF2U, 0x3AU,
+                0x6BU, 0xA0U, 0xABU, 0x90U, 0xF4U, 0xFFU
+            };
+            char decoded[64];
+            size_t dec_len = 0;
+            utility_hpack_t hp;
+            char val_buf[1000];
+            const char *nm = NULL;
+            const char *vl = NULL;
+            int k;
+
+            assert(utility_hpack_huffman_decode(huff_host, sizeof(huff_host), decoded, sizeof(decoded), &dec_len) == UTILITY_SUCCESS);
+            assert(dec_len == 15U && strcmp(decoded, "www.example.com") == 0);
+
+            /* 4 entries x 1024 bytes = 4096 exact cap; 5th MUST evict oldest (#1) FIFO */
+            utility_hpack_init(&hp, 4096U);
+            memset(val_buf, 'v', 976U);
+            val_buf[976U] = '\0';
+            for (k = 1; k <= 5; k++) {
+                char key[32];
+                sprintf(key, "x-hdr-key-00000%d", k); /* 16 bytes + 976 + 32 = 1024 */
+                assert(utility_hpack_dynamic_insert(&hp, key, 16U, val_buf, 976U) == UTILITY_SUCCESS);
+            }
+            assert(hp.count == 4U && hp.cur_size == 4096U);
+            assert(utility_hpack_lookup(&hp, 62U, &nm, &vl) == UTILITY_SUCCESS && strcmp(nm, "x-hdr-key-000005") == 0);
+            assert(utility_hpack_lookup(&hp, 65U, &nm, &vl) == UTILITY_SUCCESS && strcmp(nm, "x-hdr-key-000002") == 0);
+
+            /* RFC 7541 §4.4: entry > max_size empties dynamic table cleanly without error */
+            utility_hpack_set_max_size(&hp, 256U);
+            assert(hp.count == 0U && hp.cur_size == 0U);
+            assert(utility_hpack_dynamic_insert(&hp, "x-small", 7U, "ok", 2U) == UTILITY_SUCCESS);
+            assert(hp.count == 1U);
+            assert(utility_hpack_dynamic_insert(&hp, "x-huge", 6U, val_buf, 300U) == UTILITY_SUCCESS);
+            assert(hp.count == 0U && hp.cur_size == 0U);
+        }
+
+        /* 15B: Live Loopback HTTP/2 Multiplexing (4 requests on 1 socket, MAX_CONCURRENT_STREAMS=2) */
+        {
+            uint16_t port = 0;
+            int lfd = l0_bind_loopback_tcp(&port);
+            h2_srv_t srv;
+            pthread_t tid;
+            utility_tri_cfg_t cfg;
+            utility_net_session_t *sess;
+            utility_net_req_t reqs[4];
+            utility_net_resp_t resps[4];
+            utility_mem_sink_t sinks[4];
+            unsigned char bufs[4][64];
+            char urls[4][128];
+            int k;
+
+            memset(&srv, 0, sizeof(srv));
+            srv.listen_fd = lfd;
+            srv.mode = 0;
+            assert(pthread_create(&tid, NULL, h2_loopback_worker, &srv) == 0);
+
+            utility_tri_cfg_init(&cfg);
+            sess = utility_net_session_create(&cfg, UTILITY_PROTO_HTTP2);
+            assert(sess != NULL);
+
+            for (k = 0; k < 4; k++) {
+                memset(&reqs[k], 0, sizeof(reqs[k]));
+                sprintf(urls[k], "http://127.0.0.1:%u/pkg/%d", (unsigned int)port, k + 1);
+                utility_mem_sink_init(&sinks[k], bufs[k], sizeof(bufs[k]));
+                reqs[k].method = "GET";
+                reqs[k].url = urls[k];
+                reqs[k].body_sink = utility_mem_sink_write;
+                reqs[k].body_sink_ctx = &sinks[k];
+            }
+
+            assert(utility_net_execute_batch(sess, reqs, resps, 4U) == UTILITY_SUCCESS);
+            pthread_join(tid, NULL);
+
+            assert(srv.accepted_conns == 1);
+            assert(srv.preface_ok == 1);
+            assert(srv.max_seen_concurrent == 2U);
+            for (k = 0; k < 4; k++) {
+                char expected[32];
+                sprintf(expected, "h2-s%u-done", (unsigned int)(1 + 2 * k));
+                assert(resps[k].status_code == 200);
+                assert(resps[k].negotiated_proto == UTILITY_PROTO_HTTP2);
+                assert(sinks[k].len == strlen(expected));
+                assert(memcmp(bufs[k], expected, sinks[k].len) == 0);
+            }
+
+            utility_net_session_destroy(sess);
+            close(lfd);
+        }
+
+        /* 15C: HTTP/2 GOAWAY handling */
+        {
+            uint16_t port = 0;
+            int lfd = l0_bind_loopback_tcp(&port);
+            h2_srv_t srv;
+            pthread_t tid;
+            utility_tri_cfg_t cfg;
+            utility_net_session_t *sess;
+            utility_net_req_t req;
+            utility_net_resp_t resp;
+            char url[128];
+
+            memset(&srv, 0, sizeof(srv));
+            srv.listen_fd = lfd;
+            srv.mode = 1;
+            assert(pthread_create(&tid, NULL, h2_loopback_worker, &srv) == 0);
+
+            utility_tri_cfg_init(&cfg);
+            sess = utility_net_session_create(&cfg, UTILITY_PROTO_HTTP2);
+            assert(sess != NULL);
+            sprintf(url, "http://127.0.0.1:%u/goaway", (unsigned int)port);
+            memset(&req, 0, sizeof(req));
+            req.url = url;
+            assert(utility_net_execute(sess, &req, &resp) == UTILITY_ERR_NET);
+
+            pthread_join(tid, NULL);
+            utility_net_session_destroy(sess);
+            close(lfd);
+        }
+    }
+
+    /* TEST 16: RFC 9000 62-Bit QUIC VLQ + Packet/Stream + RFC 9114 HTTP/3 + RFC 9204 QPACK over UDP */
+    {
+        /* 16A: Guardrail 3 strict C89 62-bit VLQ boundary vectors + overflow rejection */
+        static const struct {
+            uint32_t hi;
+            uint32_t lo;
+            size_t   exp_len;
+        } vlq_vecs[] = {
+            { 0UL, 0UL, 1U },
+            { 0UL, 63UL, 1U },
+            { 0UL, 64UL, 2U },
+            { 0UL, 16383UL, 2U },
+            { 0UL, 16384UL, 4U },
+            { 0UL, 1073741823UL, 4U },
+            { 0UL, 1073741824UL, 8U },
+            { UTILITY_QUIC_U62_MAX_HI, UTILITY_QUIC_U62_MAX_LO, 8U }
+        };
+        size_t vi;
+        unsigned char vbuf[16];
+        size_t vw = 0, vc = 0;
+        utility_quic_u62_t vout;
+
+        for (vi = 0; vi < sizeof(vlq_vecs) / sizeof(vlq_vecs[0]); vi++) {
+            utility_quic_u62_t vin = utility_quic_u62_make(vlq_vecs[vi].hi, vlq_vecs[vi].lo);
+            assert(utility_quic_vlq_encoded_len(vin) == vlq_vecs[vi].exp_len);
+            assert(utility_quic_vlq_encode(vin, vbuf, sizeof(vbuf), &vw) == UTILITY_SUCCESS);
+            assert(vw == vlq_vecs[vi].exp_len);
+            assert(utility_quic_vlq_decode(vbuf, vw, &vout, &vc) == UTILITY_SUCCESS);
+            assert(vc == vw && utility_quic_u62_eq(vin, vout) == 1);
+        }
+        /* Overflow >= 2^62 rejected */
+        assert(utility_quic_vlq_encode(utility_quic_u62_make(0x40000000UL, 0UL), vbuf, sizeof(vbuf), &vw)
+               == UTILITY_ERROR_INVALID_INPUT);
+
+        /* Forbidden HTTP/2 setting ID (0x02) rejected in HTTP/3 SETTINGS */
+        {
+            static const unsigned char bad_h3_set[] = { 0x02U, 0x01U };
+            utility_h3_settings_t bad_out;
+            assert(utility_h3_settings_decode(bad_h3_set, sizeof(bad_h3_set), &bad_out) == UTILITY_ERR_PROTOCOL);
+        }
+
+        /* 16B: Live loopback UDP datagram carrying QUIC Long Header + STREAM + H3 SETTINGS/HEADERS/DATA/GOAWAY */
+        {
+            int sfd, cfd;
+            struct sockaddr_in saddr, from_addr;
+            socklen_t slen = (socklen_t)sizeof(saddr);
+            socklen_t flen = (socklen_t)sizeof(from_addr);
+            uint16_t uport;
+            unsigned char dgram[1024];
+            unsigned char h3_stream[512];
+            unsigned char qpack_blk[256];
+            unsigned char set_pay[64];
+            unsigned char goaway_pay[16];
+            unsigned char rx_buf[1024];
+            size_t h3_pos = 0, dg_pos = 0, w = 0, qlen = 0, set_len = 0, ga_len = 0;
+            ssize_t rlen;
+            utility_h3_settings_t h3set;
+            utility_h3_frame_hdr_t h3fh;
+            utility_quic_pkt_hdr_t qpkt, qpkt_dec;
+            utility_quic_stream_frame_t qsf, qsf_dec;
+            static const utility_http_header_t h3_hdrs[5] = {
+                { ":method", "GET" },
+                { ":path", "/deb" },
+                { ":scheme", "https" },
+                { ":authority", "mirror.local" },
+                { "user-agent", "arch-utils-h3" }
+            };
+
+            sfd = socket(AF_INET, SOCK_DGRAM, 0);
+            assert(sfd >= 0);
+            memset(&saddr, 0, sizeof(saddr));
+            saddr.sin_family = AF_INET;
+            saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            saddr.sin_port = 0;
+            assert(bind(sfd, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+            assert(getsockname(sfd, (struct sockaddr *)&saddr, &slen) == 0);
+            uport = ntohs(saddr.sin_port);
+
+            cfd = utility_h3_udp_connect("127.0.0.1", uport);
+            assert(cfd >= 0);
+
+            /* Build HTTP/3 stream payload: SETTINGS + HEADERS + DATA + GOAWAY */
+            memset(&h3set, 0, sizeof(h3set));
+            h3set.has_qpack_max_table = 1;
+            h3set.qpack_max_table_capacity = utility_quic_u62_make(0UL, 0UL);
+            h3set.has_max_field_section = 1;
+            h3set.max_field_section_size = utility_quic_u62_make(0UL, 16384UL);
+            assert(utility_h3_settings_encode(&h3set, set_pay, sizeof(set_pay), &set_len) == UTILITY_SUCCESS);
+            memcpy(h3_stream + h3_pos, set_pay, set_len);
+            h3_pos += set_len;
+
+            assert(utility_qpack_encode_headers(h3_hdrs, 5U, qpack_blk, sizeof(qpack_blk), &qlen) == UTILITY_SUCCESS);
+            h3fh.type = utility_quic_u62_make(0UL, UTILITY_H3_FRAME_HEADERS);
+            h3fh.length = utility_quic_u62_make(0UL, (uint32_t)qlen);
+            assert(utility_h3_frame_hdr_encode(&h3fh, h3_stream + h3_pos, sizeof(h3_stream) - h3_pos, &w) == UTILITY_SUCCESS);
+            h3_pos += w;
+            memcpy(h3_stream + h3_pos, qpack_blk, qlen);
+            h3_pos += qlen;
+
+            h3fh.type = utility_quic_u62_make(0UL, UTILITY_H3_FRAME_DATA);
+            h3fh.length = utility_quic_u62_make(0UL, 7UL);
+            assert(utility_h3_frame_hdr_encode(&h3fh, h3_stream + h3_pos, sizeof(h3_stream) - h3_pos, &w) == UTILITY_SUCCESS);
+            h3_pos += w;
+            memcpy(h3_stream + h3_pos, "h3-body", 7U);
+            h3_pos += 7U;
+
+            assert(utility_h3_goaway_encode(utility_quic_u62_make(0UL, 4UL), goaway_pay, sizeof(goaway_pay), &ga_len) == UTILITY_SUCCESS);
+            memcpy(h3_stream + h3_pos, goaway_pay, ga_len);
+            h3_pos += ga_len;
+
+            /* Wrap in QUIC Long Header + QUIC STREAM frame and transmit over UDP */
+            memset(&qpkt, 0, sizeof(qpkt));
+            qpkt.is_long_header = 1;
+            qpkt.long_pkt_type = UTILITY_QUIC_PKT_INITIAL;
+            qpkt.version = UTILITY_QUIC_VERSION_1;
+            qpkt.dcid_len = 8U;
+            memcpy(qpkt.dcid, "DCID1234", 8U);
+            qpkt.scid_len = 4U;
+            memcpy(qpkt.scid, "SCID", 4U);
+            assert(utility_quic_pkt_hdr_encode(&qpkt, dgram, sizeof(dgram), &w) == UTILITY_SUCCESS);
+            dg_pos += w;
+
+            memset(&qsf, 0, sizeof(qsf));
+            qsf.stream_id = utility_quic_u62_make(0UL, 0UL);
+            qsf.has_offset = 1;
+            qsf.offset = utility_quic_u62_make(0UL, 0UL);
+            qsf.has_length = 1;
+            qsf.fin = 1;
+            qsf.payload = h3_stream;
+            qsf.payload_len = h3_pos;
+            assert(utility_quic_stream_frame_encode(&qsf, dgram + dg_pos, sizeof(dgram) - dg_pos, &w) == UTILITY_SUCCESS);
+            dg_pos += w;
+
+            assert(utility_h3_udp_send(cfd, dgram, dg_pos, 1000) == (long)dg_pos);
+            rlen = recvfrom(sfd, rx_buf, sizeof(rx_buf), 0, (struct sockaddr *)&from_addr, &flen);
+            assert(rlen == (ssize_t)dg_pos);
+
+            /* Decode on receiver side and verify every layer */
+            {
+                size_t off = 0, used = 0;
+                const unsigned char *sp;
+                size_t sl;
+                size_t spos = 0;
+                utility_h3_settings_t set_dec;
+                qpack_obs_t qobs;
+                utility_quic_u62_t ga_id;
+
+                assert(utility_quic_pkt_hdr_decode(rx_buf, (size_t)rlen, 0U, &qpkt_dec, &used) == UTILITY_SUCCESS);
+                assert(qpkt_dec.is_long_header == 1 && qpkt_dec.version == UTILITY_QUIC_VERSION_1);
+                assert(qpkt_dec.dcid_len == 8U && memcmp(qpkt_dec.dcid, "DCID1234", 8U) == 0);
+                off += used;
+
+                assert(utility_quic_stream_frame_decode(rx_buf + off, (size_t)rlen - off, &qsf_dec, &used) == UTILITY_SUCCESS);
+                assert(qsf_dec.fin == 1 && qsf_dec.payload_len == h3_pos);
+                sp = qsf_dec.payload;
+                sl = qsf_dec.payload_len;
+
+                /* 1: SETTINGS */
+                assert(utility_h3_frame_hdr_decode(sp + spos, sl - spos, &h3fh, &used) == UTILITY_SUCCESS);
+                spos += used;
+                assert(h3fh.type.lo == UTILITY_H3_FRAME_SETTINGS);
+                assert(utility_h3_settings_decode(sp + spos, (size_t)h3fh.length.lo, &set_dec) == UTILITY_SUCCESS);
+                assert(set_dec.has_max_field_section == 1 && set_dec.max_field_section_size.lo == 16384UL);
+                spos += (size_t)h3fh.length.lo;
+
+                /* 2: HEADERS (QPACK) */
+                assert(utility_h3_frame_hdr_decode(sp + spos, sl - spos, &h3fh, &used) == UTILITY_SUCCESS);
+                spos += used;
+                assert(h3fh.type.lo == UTILITY_H3_FRAME_HEADERS);
+                memset(&qobs, 0, sizeof(qobs));
+                assert(utility_qpack_decode_headers(sp + spos, (size_t)h3fh.length.lo, on_qpack_field, &qobs) == UTILITY_SUCCESS);
+                assert(qobs.count == 5 && qobs.saw_method_get && qobs.saw_path_deb && qobs.saw_custom_ua);
+                spos += (size_t)h3fh.length.lo;
+
+                /* 3: DATA */
+                assert(utility_h3_frame_hdr_decode(sp + spos, sl - spos, &h3fh, &used) == UTILITY_SUCCESS);
+                spos += used;
+                assert(h3fh.type.lo == UTILITY_H3_FRAME_DATA && h3fh.length.lo == 7UL);
+                assert(memcmp(sp + spos, "h3-body", 7U) == 0);
+                spos += (size_t)h3fh.length.lo;
+
+                /* 4: GOAWAY */
+                assert(utility_h3_frame_hdr_decode(sp + spos, sl - spos, &h3fh, &used) == UTILITY_SUCCESS);
+                spos += used;
+                assert(h3fh.type.lo == UTILITY_H3_FRAME_GOAWAY);
+                assert(utility_h3_goaway_decode(sp + spos, (size_t)h3fh.length.lo, &ga_id) == UTILITY_SUCCESS);
+                assert(ga_id.hi == 0UL && ga_id.lo == 4UL);
+            }
+
+            /* Echo back a QUIC Short Header over UDP and verify utility_h3_udp_recv */
+            {
+                utility_quic_pkt_hdr_t sh, sh_dec;
+                unsigned char sh_buf[32];
+                size_t sh_len = 0, sh_used = 0;
+                long recvd;
+
+                memset(&sh, 0, sizeof(sh));
+                sh.is_long_header = 0;
+                sh.spin_bit = 1;
+                sh.key_phase = 1;
+                sh.dcid_len = 8U;
+                memcpy(sh.dcid, "SHORTCID", 8U);
+                assert(utility_quic_pkt_hdr_encode(&sh, sh_buf, sizeof(sh_buf), &sh_len) == UTILITY_SUCCESS);
+                assert(sendto(sfd, sh_buf, sh_len, 0, (struct sockaddr *)&from_addr, flen) == (ssize_t)sh_len);
+
+                recvd = utility_h3_udp_recv(cfd, rx_buf, sizeof(rx_buf), 1000);
+                assert(recvd == (long)sh_len);
+                assert(utility_quic_pkt_hdr_decode(rx_buf, (size_t)recvd, 8U, &sh_dec, &sh_used) == UTILITY_SUCCESS);
+                assert(sh_dec.is_long_header == 0 && sh_dec.spin_bit == 1 && sh_dec.key_phase == 1);
+                assert(memcmp(sh_dec.dcid, "SHORTCID", 8U) == 0);
+            }
+
+            close(cfd);
+            close(sfd);
+        }
+    }
+
+    /* TEST 17: Pluggable TLS VTable Seam (ALPN h2 Dispatch + Strict HTTPS Non-Downgrade) */
+    {
+        uint16_t port = 0;
+        int lfd = l0_bind_loopback_tcp(&port);
+        h2_srv_t srv;
+        pthread_t tid;
+        utility_tri_cfg_t cfg;
+        utility_net_session_t *sess;
+        utility_net_req_t req;
+        utility_net_resp_t resp;
+        utility_mem_sink_t ms;
+        unsigned char body[64];
+        char url[128];
+
+        memset(&srv, 0, sizeof(srv));
+        srv.listen_fd = lfd;
+        srv.mode = 2;
+        assert(pthread_create(&tid, NULL, h2_loopback_worker, &srv) == 0);
+
+        utility_tri_cfg_init(&cfg);
+        sess = utility_net_session_create(&cfg, UTILITY_PROTO_AUTO);
+        assert(sess != NULL);
+        utility_net_session_set_tls_driver(sess, &g_mock_tls_driver);
+
+        g_mock_tls_connects = 0;
+        g_mock_tls_last_sni[0] = '\0';
+        sprintf(url, "https://127.0.0.1:%u/tls-alpn-h2", (unsigned int)port);
+        utility_mem_sink_init(&ms, body, sizeof(body));
+        memset(&req, 0, sizeof(req));
+        req.method = "GET";
+        req.url = url;
+        req.body_sink = utility_mem_sink_write;
+        req.body_sink_ctx = &ms;
+
+        assert(utility_net_execute(sess, &req, &resp) == UTILITY_SUCCESS);
+        pthread_join(tid, NULL);
+
+        assert(g_mock_tls_connects == 1);
+        assert(strcmp(g_mock_tls_last_sni, "127.0.0.1") == 0);
+        assert(resp.status_code == 200);
+        assert(resp.negotiated_proto == UTILITY_PROTO_HTTP2);
+        assert(ms.len == 14U && memcmp(body, "tls-h2-payload", 14U) == 0);
+
+        /* Detach TLS driver -> strict non-downgrade MUST return UTILITY_ERR_NOT_IMPLEMENTED */
+        utility_net_session_set_tls_driver(sess, NULL);
+        assert(utility_net_execute(sess, &req, &resp) == UTILITY_ERR_NOT_IMPLEMENTED);
+
+        /* HTTP/3 without QUIC TLS driver MUST also return UTILITY_ERR_NOT_IMPLEMENTED */
+        utility_net_session_destroy(sess);
+        sess = utility_net_session_create(&cfg, UTILITY_PROTO_HTTP3);
+        assert(sess != NULL);
+        assert(utility_net_execute(sess, &req, &resp) == UTILITY_ERR_NOT_IMPLEMENTED);
+
+        utility_net_session_destroy(sess);
+        close(lfd);
+    }
+
+    printf("ALL LAYER 0 ARCH-UTILS TESTS PASSED (PHASE 5 HTTP/1.1 POOL + HTTP/2 + HTTP/3 + TLS SEAM VERIFIED)\n");
     return 0;
 }
