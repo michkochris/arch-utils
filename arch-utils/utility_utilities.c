@@ -15,7 +15,9 @@
 #include "utility_portable.h"
 #include "utility_utilities.h"
 #include "utility_defensive.h"
-#include "utility_cpp_ffi.h"
+#ifdef ENABLE_CPP_FFI
+#include "runepkg_ffi.h"
+#endif
 #include "utility_exomatter.h"
 #include "utility_darkmatter.h"
 #include "utility_fluxmatter.h"

@@ -16,7 +16,9 @@
 #include "utility_package.h"
 #include "utility_voidmatter.h"
 #include "utility_utilities.h"
-#include "utility_cpp_ffi.h"
+#ifdef ENABLE_CPP_FFI
+#include "runepkg_ffi.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
