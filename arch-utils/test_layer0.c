@@ -150,6 +150,477 @@ static void make_elf64_le_hdr(unsigned char out[64], unsigned short e_machine) {
     out[19] = (unsigned char)((e_machine >> 8) & 0xFFU);
 }
 
+/* --- Minimal Pure-C89 Synthetic SVR4 newc CPIO & .rpm Builder (zero shellouts) --- */
+
+static void rpm_put_be32(unsigned char *p, uint32_t v) {
+    p[0] = (unsigned char)((v >> 24) & 0xFFU);
+    p[1] = (unsigned char)((v >> 16) & 0xFFU);
+    p[2] = (unsigned char)((v >> 8) & 0xFFU);
+    p[3] = (unsigned char)(v & 0xFFU);
+}
+
+static size_t append_cpio_newc_entry(
+    unsigned char *out,
+    size_t out_pos,
+    const char *name,
+    uint32_t ino,
+    uint32_t mode,
+    uint32_t nlink,
+    const void *payload,
+    size_t payload_len
+) {
+    size_t namesize = strlen(name) + 1U;
+    size_t pad;
+    char hdr[112];
+
+    sprintf(hdr,
+        "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
+        (unsigned int)ino,
+        (unsigned int)mode,
+        0U,
+        0U,
+        (unsigned int)nlink,
+        1700000000U,
+        (unsigned int)payload_len,
+        3U,
+        1U,
+        0U,
+        0U,
+        (unsigned int)namesize,
+        0U);
+
+    memcpy(out + out_pos, hdr, 110U);
+    out_pos += 110U;
+    memcpy(out + out_pos, name, namesize);
+    out_pos += namesize;
+    pad = (4U - ((110U + namesize) & 3U)) & 3U;
+    if (pad > 0U) {
+        memset(out + out_pos, 0, pad);
+        out_pos += pad;
+    }
+    if (payload_len > 0U && payload != NULL) {
+        memcpy(out + out_pos, payload, payload_len);
+        out_pos += payload_len;
+        pad = (4U - (payload_len & 3U)) & 3U;
+        if (pad > 0U) {
+            memset(out + out_pos, 0, pad);
+            out_pos += pad;
+        }
+    }
+    return out_pos;
+}
+
+static size_t finish_cpio_newc(unsigned char *out, size_t out_pos) {
+    return append_cpio_newc_entry(out, out_pos, "TRAILER!!!", 0U, 0U, 1U, NULL, 0U);
+}
+
+static size_t compress_gzip_mem(
+    const unsigned char *in_buf,
+    size_t in_len,
+    unsigned char *out_buf,
+    size_t out_cap
+) {
+    utility_deflate_t *def = (utility_deflate_t *)malloc(sizeof(*def));
+    size_t in_off = 0U;
+    size_t out_len = 0U;
+    assert(def != NULL);
+    utility_deflate_init(def, UTILITY_DEFLATE_MODE_GZIP);
+    for (;;) {
+        size_t iu = 0U, ou = 0U;
+        int fin = (in_off >= in_len) ? 1 : 0;
+        size_t chunk = (in_len - in_off > 4096U) ? 4096U : (in_len - in_off);
+        utility_deflate_status_t st = utility_deflate_step(
+            def, in_buf + in_off, chunk, &iu,
+            out_buf + out_len, out_cap - out_len, &ou, fin);
+        in_off += iu;
+        out_len += ou;
+        if (st == UTILITY_DEFLATE_STREAM_END) break;
+        assert(st == UTILITY_DEFLATE_NEED_INPUT || st == UTILITY_DEFLATE_OUT_FULL || st == UTILITY_DEFLATE_OK);
+    }
+    free(def);
+    return out_len;
+}
+
+static size_t compress_zstd_mem(
+    const unsigned char *in_buf,
+    size_t in_len,
+    unsigned char *out_buf,
+    size_t out_cap
+) {
+    utility_zstd_enc_t *enc = (utility_zstd_enc_t *)malloc(sizeof(*enc));
+    size_t in_off = 0U;
+    size_t out_len = 0U;
+    assert(enc != NULL);
+    utility_zstd_enc_init(enc);
+    for (;;) {
+        size_t iu = 0U, ou = 0U;
+        int fin = (in_off >= in_len) ? 1 : 0;
+        size_t chunk = (in_len - in_off > 4096U) ? 4096U : (in_len - in_off);
+        utility_zstd_status_t st = utility_zstd_enc_step(
+            enc, in_buf + in_off, chunk, &iu,
+            out_buf + out_len, out_cap - out_len, &ou, fin);
+        in_off += iu;
+        out_len += ou;
+        if (st == UTILITY_ZSTD_STREAM_END) break;
+        assert(st == UTILITY_ZSTD_NEED_INPUT || st == UTILITY_ZSTD_OUT_FULL || st == UTILITY_ZSTD_OK);
+    }
+    free(enc);
+    return out_len;
+}
+
+static void write_synthetic_rpm(
+    const char *rpm_path,
+    const char *name,
+    const char *version,
+    const char *release,
+    const char *arch,
+    const unsigned char *cpio_buf,
+    size_t cpio_len,
+    int use_zstd,
+    int omit_compressor_tag,
+    uint32_t sig_store_bytes
+) {
+    unsigned char lead[96];
+    unsigned char sig_intro[16];
+    unsigned char sig_idx[16];
+    unsigned char *sig_store;
+    unsigned char hdr_intro[16];
+    unsigned char hdr_idx[7 * 16];
+    unsigned char hdr_store[1024];
+    unsigned char *comp_buf;
+    size_t comp_len;
+    size_t sig_pad;
+    uint32_t idx_cnt = 0U;
+    uint32_t store_pos = 0U;
+    uint32_t tags[7];
+    const char *vals[7];
+    uint32_t i;
+    FILE *fp;
+
+    memset(lead, 0, sizeof(lead));
+    lead[0] = 0xEDU;
+    lead[1] = 0xABU;
+    lead[2] = 0xEEU;
+    lead[3] = 0xDBU;
+    lead[4] = 3U;
+    lead[5] = 0U;
+    lead[7] = 0U;
+    lead[9] = 1U;
+    strncpy((char *)(lead + 10), name, 65U);
+    lead[77] = 1U;
+    lead[79] = 5U;
+
+    if (sig_store_bytes < 16U) sig_store_bytes = 16U;
+    sig_store = (unsigned char *)calloc(1U, sig_store_bytes);
+    assert(sig_store != NULL);
+    memset(sig_store, 0xA5, sig_store_bytes);
+
+    sig_intro[0] = 0x8EU;
+    sig_intro[1] = 0xADU;
+    sig_intro[2] = 0xE8U;
+    sig_intro[3] = 0x01U;
+    memset(sig_intro + 4, 0, 4);
+    rpm_put_be32(sig_intro + 8, 1U);
+    rpm_put_be32(sig_intro + 12, sig_store_bytes);
+
+    /* Tag 1002 = RPMSIGTAG_PGP, type 7 = BIN */
+    rpm_put_be32(sig_idx + 0, 1002U);
+    rpm_put_be32(sig_idx + 4, 7U);
+    rpm_put_be32(sig_idx + 8, 0U);
+    rpm_put_be32(sig_idx + 12, sig_store_bytes);
+    sig_pad = (8U - (sig_store_bytes & 7U)) & 7U;
+
+    tags[idx_cnt] = 1000U; vals[idx_cnt++] = name;
+    tags[idx_cnt] = 1001U; vals[idx_cnt++] = version;
+    tags[idx_cnt] = 1002U; vals[idx_cnt++] = release;
+    tags[idx_cnt] = 1022U; vals[idx_cnt++] = arch;
+    tags[idx_cnt] = 1124U; vals[idx_cnt++] = "cpio";
+    if (!omit_compressor_tag) {
+        tags[idx_cnt] = 1125U;
+        vals[idx_cnt++] = use_zstd ? "zstd" : "gzip";
+    }
+
+    memset(hdr_store, 0, sizeof(hdr_store));
+    for (i = 0U; i < idx_cnt; i++) {
+        size_t slen = strlen(vals[i]) + 1U;
+        rpm_put_be32(hdr_idx + i * 16U + 0U, tags[i]);
+        rpm_put_be32(hdr_idx + i * 16U + 4U, 6U); /* RPM_STRING_TYPE */
+        rpm_put_be32(hdr_idx + i * 16U + 8U, store_pos);
+        rpm_put_be32(hdr_idx + i * 16U + 12U, 1U);
+        memcpy(hdr_store + store_pos, vals[i], slen);
+        store_pos += (uint32_t)slen;
+    }
+
+    hdr_intro[0] = 0x8EU;
+    hdr_intro[1] = 0xADU;
+    hdr_intro[2] = 0xE8U;
+    hdr_intro[3] = 0x01U;
+    memset(hdr_intro + 4, 0, 4);
+    rpm_put_be32(hdr_intro + 8, idx_cnt);
+    rpm_put_be32(hdr_intro + 12, store_pos);
+
+    comp_buf = (unsigned char *)malloc(cpio_len + 4096U);
+    assert(comp_buf != NULL);
+    if (use_zstd) {
+        comp_len = compress_zstd_mem(cpio_buf, cpio_len, comp_buf, cpio_len + 4096U);
+    } else {
+        comp_len = compress_gzip_mem(cpio_buf, cpio_len, comp_buf, cpio_len + 4096U);
+    }
+    assert(comp_len > 8U);
+
+    fp = fopen(rpm_path, "wb");
+    assert(fp != NULL);
+    fwrite(lead, 1U, sizeof(lead), fp);
+    fwrite(sig_intro, 1U, sizeof(sig_intro), fp);
+    fwrite(sig_idx, 1U, sizeof(sig_idx), fp);
+    fwrite(sig_store, 1U, sig_store_bytes, fp);
+    if (sig_pad > 0U) {
+        unsigned char zpad[8];
+        memset(zpad, 0, sizeof(zpad));
+        fwrite(zpad, 1U, sig_pad, fp);
+    }
+    fwrite(hdr_intro, 1U, sizeof(hdr_intro), fp);
+    fwrite(hdr_idx, 1U, (size_t)idx_cnt * 16U, fp);
+    fwrite(hdr_store, 1U, store_pos, fp);
+    fwrite(comp_buf, 1U, comp_len, fp);
+    fclose(fp);
+
+    free(sig_store);
+    free(comp_buf);
+}
+
+typedef struct {
+    int listen_fd;
+    const unsigned char *primary_gz;
+    size_t primary_gz_len;
+} rpm_repo_srv_t;
+
+static void *rpm_repo_loopback_worker(void *arg) {
+    rpm_repo_srv_t *srv = (rpm_repo_srv_t *)arg;
+    int i;
+    static const char repomd_xml[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<repomd xmlns=\"http://linux.duke.edu/metadata/repo\">\n"
+        "  <data type=\"primary\">\n"
+        "    <checksum type=\"sha256\">0000000000000000000000000000000000000000000000000000000000000000</checksum>\n"
+        "    <location href=\"repodata/test-primary.xml.gz\"/>\n"
+        "  </data>\n"
+        "  <data type=\"filelists\">\n"
+        "    <checksum type=\"sha256\">1111111111111111111111111111111111111111111111111111111111111111</checksum>\n"
+        "    <location href=\"repodata/test-filelists.xml.gz\"/>\n"
+        "  </data>\n"
+        "</repomd>\n";
+
+    for (i = 0; i < 2; i++) {
+        int cfd = accept(srv->listen_fd, NULL, NULL);
+        char req_buf[1024];
+        ssize_t n;
+        if (cfd < 0) break;
+        n = recv(cfd, req_buf, sizeof(req_buf) - 1U, 0);
+        if (n > 0) {
+            char hdr[256];
+            req_buf[n] = '\0';
+            if (strstr(req_buf, "repomd.xml") != NULL) {
+                sprintf(hdr,
+                    "HTTP/1.1 200 OK\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n",
+                    (unsigned long)strlen(repomd_xml));
+                (void)send(cfd, hdr, strlen(hdr), 0);
+                (void)send(cfd, repomd_xml, strlen(repomd_xml), 0);
+            } else {
+                sprintf(hdr,
+                    "HTTP/1.1 200 OK\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n",
+                    (unsigned long)srv->primary_gz_len);
+                (void)send(cfd, hdr, strlen(hdr), 0);
+                (void)send(cfd, srv->primary_gz, srv->primary_gz_len, 0);
+            }
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+typedef struct {
+    int sig_calls;
+    int saw_pgp;
+    uint32_t last_sig_aligned;
+    int policy_calls;
+    int repodata_calls;
+    char last_repodata_type[64];
+} rpm_hook_obs_t;
+
+static utility_error_t on_test_rpm_sig(
+    const char *rpm_path,
+    const utility_rpm_sig_info_t *info,
+    void *ctx
+) {
+    rpm_hook_obs_t *obs = (rpm_hook_obs_t *)ctx;
+    (void)rpm_path;
+    if (obs && info) {
+        obs->sig_calls++;
+        obs->saw_pgp = info->has_pgp_sig;
+        obs->last_sig_aligned = info->sig_aligned_size;
+    }
+    return UTILITY_SUCCESS;
+}
+
+static utility_error_t on_test_rpm_policy(
+    const char *pkg_name,
+    const char *stage,
+    const char *detail,
+    void *ctx
+) {
+    rpm_hook_obs_t *obs = (rpm_hook_obs_t *)ctx;
+    (void)pkg_name;
+    (void)stage;
+    (void)detail;
+    if (obs) obs->policy_calls++;
+    return UTILITY_SUCCESS;
+}
+
+static utility_error_t on_test_rpm_repodata(
+    const char *data_type,
+    const char *href,
+    const char *checksum,
+    void *ctx
+) {
+    rpm_hook_obs_t *obs = (rpm_hook_obs_t *)ctx;
+    (void)href;
+    (void)checksum;
+    if (obs && data_type) {
+        obs->repodata_calls++;
+        strncpy(obs->last_repodata_type, data_type, sizeof(obs->last_repodata_type) - 1U);
+        obs->last_repodata_type[sizeof(obs->last_repodata_type) - 1U] = '\0';
+    }
+    return UTILITY_SUCCESS;
+}
+
+typedef struct {
+    int listen_fd;
+    const unsigned char *db_gz;
+    size_t db_gz_len;
+} alpm_repo_srv_t;
+
+static void *alpm_repo_loopback_worker(void *arg) {
+    alpm_repo_srv_t *srv = (alpm_repo_srv_t *)arg;
+    int cfd = accept(srv->listen_fd, NULL, NULL);
+    char req_buf[1024];
+    ssize_t n;
+    if (cfd >= 0) {
+        n = recv(cfd, req_buf, sizeof(req_buf) - 1U, 0);
+        if (n > 0) {
+            char hdr[256];
+            sprintf(hdr,
+                "HTTP/1.1 200 OK\r\nContent-Length: %lu\r\nConnection: close\r\n\r\n",
+                (unsigned long)srv->db_gz_len);
+            (void)send(cfd, hdr, strlen(hdr), 0);
+            (void)send(cfd, srv->db_gz, srv->db_gz_len, 0);
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+typedef struct {
+    int sig_calls;
+    int policy_calls;
+    int db_calls;
+} alpm_hook_obs_t;
+
+static utility_error_t on_test_alpm_sig(
+    const char *pkg_path,
+    const char *pkg_name,
+    const char *pkg_ver,
+    void *ctx
+) {
+    alpm_hook_obs_t *obs = (alpm_hook_obs_t *)ctx;
+    (void)pkg_path;
+    (void)pkg_name;
+    (void)pkg_ver;
+    if (obs) obs->sig_calls++;
+    return UTILITY_SUCCESS;
+}
+
+static utility_error_t on_test_alpm_policy(
+    const char *pkg_name,
+    const char *stage,
+    const char *detail,
+    void *ctx
+) {
+    alpm_hook_obs_t *obs = (alpm_hook_obs_t *)ctx;
+    (void)pkg_name;
+    (void)stage;
+    (void)detail;
+    if (obs) obs->policy_calls++;
+    return UTILITY_SUCCESS;
+}
+
+static utility_error_t on_test_alpm_db(
+    const char *repo_name,
+    const char *entry_name,
+    const char *pkg_ver,
+    void *ctx
+) {
+    alpm_hook_obs_t *obs = (alpm_hook_obs_t *)ctx;
+    (void)repo_name;
+    (void)entry_name;
+    (void)pkg_ver;
+    if (obs) obs->db_calls++;
+    return UTILITY_SUCCESS;
+}
+
+static void build_synthetic_alpm_pkg(
+    const char *pkg_path,
+    const char *pkginfo_txt,
+    const char *payload_path,
+    const unsigned char *payload_bytes,
+    size_t payload_len,
+    const char *ld_path,
+    const unsigned char *ld_bytes,
+    size_t ld_len,
+    int use_zstd
+) {
+    unsigned char *tar_buf = (unsigned char *)malloc(32768U);
+    unsigned char *comp_buf = (unsigned char *)malloc(32768U);
+    unsigned char mtree_gz[512];
+    size_t mtree_gz_len;
+    size_t tlen = 0U;
+    size_t clen;
+    const char *buildinfo_txt = "format = 2\nbuildtool = crackpkg\n";
+    const char *mtree_txt = "#mtree\n/set type=file uid=0 gid=0 mode=644\n./.PKGINFO mode=644\n";
+    const char *install_txt = "post_install() { :; }\n";
+    FILE *fp;
+
+    assert(tar_buf != NULL && comp_buf != NULL);
+    mtree_gz_len = compress_gzip_mem((const unsigned char *)mtree_txt, strlen(mtree_txt), mtree_gz, sizeof(mtree_gz));
+    assert(mtree_gz_len > 10U);
+
+    /* Dot-metadata entries FIRST in USTAR (matching upstream pacman) */
+    tlen = append_ustar_entry(tar_buf, tlen, ".PKGINFO", pkginfo_txt, strlen(pkginfo_txt));
+    tlen = append_ustar_entry(tar_buf, tlen, ".BUILDINFO", buildinfo_txt, strlen(buildinfo_txt));
+    tlen = append_ustar_entry(tar_buf, tlen, ".MTREE", mtree_gz, mtree_gz_len);
+    tlen = append_ustar_entry(tar_buf, tlen, ".INSTALL", install_txt, strlen(install_txt));
+    tlen = append_ustar_entry(tar_buf, tlen, payload_path, payload_bytes, payload_len);
+    if (ld_path && ld_bytes && ld_len > 0U) {
+        tlen = append_ustar_entry(tar_buf, tlen, ld_path, ld_bytes, ld_len);
+    }
+    tlen = finish_ustar(tar_buf, tlen);
+
+    if (use_zstd) {
+        clen = compress_zstd_mem(tar_buf, tlen, comp_buf, 32768U);
+    } else {
+        clen = compress_gzip_mem(tar_buf, tlen, comp_buf, 32768U);
+    }
+    assert(clen > 10U);
+
+    fp = fopen(pkg_path, "wb");
+    assert(fp != NULL);
+    fwrite(comp_buf, 1U, clen, fp);
+    fclose(fp);
+
+    free(tar_buf);
+    free(comp_buf);
+}
+
 /* --- Test Helpers --- */
 
 typedef struct {
@@ -895,15 +1366,15 @@ int main(void) {
         rmdir("/tmp/au_l0_gate4_root");
     }
 
-    /* TEST 9: Priority 2 Fedora RPM & Priority 3 Arch ALPM Clean Stubs */
+    /* TEST 9: Full Tri-Distro Parity (Debian DEB + Fedora RPM + Arch ALPM all Active) */
     {
         utility_tri_cfg_t cfg;
-        uint32_t cnt = 99;
         utility_tri_cfg_init(&cfg);
-        assert(utility_tri_pkg_sync_index(&cfg, UTILITY_DISTRO_FEDORA, NULL, NULL, &cnt) == UTILITY_ERR_NOT_IMPLEMENTED);
-        assert(utility_tri_pkg_sync_index(&cfg, UTILITY_DISTRO_ARCH, NULL, NULL, &cnt) == UTILITY_ERR_NOT_IMPLEMENTED);
-        assert(utility_tri_pkg_install_primitive(&cfg, UTILITY_DISTRO_FEDORA, "/tmp/x.rpm", NULL, NULL) == UTILITY_ERR_NOT_IMPLEMENTED);
-        assert(utility_tri_pkg_install_primitive(&cfg, UTILITY_DISTRO_ARCH, "/tmp/x.pkg.tar.zst", NULL, NULL) == UTILITY_ERR_NOT_IMPLEMENTED);
+        assert(utility_tri_pkg_get_ops(UTILITY_DISTRO_DEBIAN) != NULL);
+        assert(utility_tri_pkg_get_ops(UTILITY_DISTRO_FEDORA) != NULL);
+        assert(utility_tri_pkg_get_ops(UTILITY_DISTRO_ARCH) != NULL);
+        assert(utility_tri_pkg_install_primitive(&cfg, UTILITY_DISTRO_FEDORA, "/tmp/au_missing_nonexistent.rpm", NULL, NULL) != UTILITY_ERR_NOT_IMPLEMENTED);
+        assert(utility_tri_pkg_install_primitive(&cfg, UTILITY_DISTRO_ARCH, "/tmp/au_missing_nonexistent.pkg.tar.zst", NULL, NULL) != UTILITY_ERR_NOT_IMPLEMENTED);
     }
 
     /* TEST 10: Clean-Room GPLv3 GZIP / DEFLATE (1-byte push, pull, round-trip, truncation, bad CRC) */
@@ -1804,6 +2275,1058 @@ int main(void) {
         close(lfd);
     }
 
-    printf("ALL LAYER 0 ARCH-UTILS TESTS PASSED (PHASE 5 HTTP/1.1 POOL + HTTP/2 + HTTP/3 + TLS SEAM VERIFIED)\n");
+    /* TEST 18: Master arch-utils-config, Dynamic Path Expansion (~, ${VAR}, ${pwd}),
+     *          ARCH_UTILS_CONFIG_PATH, Zero /var/lib, and Automatic Sysroot DB Re-Anchoring */
+    {
+        utility_tri_cfg_t cfg;
+        utility_repo_paths_t paths;
+        char exp_buf[UTILITY_CFG_PATH_MAX];
+        char cwd_buf[UTILITY_CFG_PATH_MAX];
+        char tmp_cfg_path[128];
+        FILE *fp;
+
+        /* 18A: Verify master arch-utils-config loads cleanly with /srv/lib only */
+        assert(utility_tri_cfg_load_file(&cfg, "arch-utils-config") == UTILITY_SUCCESS);
+        assert(strcmp(cfg.arch_utils_dir, "/srv/lib/arch-utils_dir") == 0);
+        assert(strcmp(cfg.download_dir, "/srv/lib/arch-utils_dir/download_dir") == 0);
+        assert(strcmp(cfg.control_dir, "/srv/lib/arch-utils_dir/control_dir") == 0);
+        assert(strcmp(cfg.build_dir, "/srv/lib/arch-utils_dir/build_dir") == 0);
+        assert(strcmp(cfg.install_dir, "/srv/lib/arch-utils_dir/install_dir") == 0);
+        assert(strcmp(cfg.target_root, "/srv/lib/arch-utils_dir/install_dir") == 0);
+        assert(strcmp(cfg.arch_utils_db, "/srv/lib/arch-utils_dir/arch-utils_db") == 0);
+        assert(strcmp(cfg.target_sysroot, "/srv/lib/arch-utils_dir/target_sysroot") == 0);
+        assert(strcmp(cfg.target_pkgs, "/srv/lib/arch-utils_dir/target_pkgs") == 0);
+        assert(strcmp(cfg.target_arch, "amd64:x86_64-linux-gnu") == 0);
+        assert(strcmp(cfg.target_triplet, "x86_64-linux-gnu") == 0);
+        assert(cfg.clean_up == 1 && cfg.md5_checks == 1 && cfg.gpg_check == 0);
+        assert(strcmp(cfg.dpkg_host, "auto") == 0);
+        assert(strcmp(cfg.rpm_host, "auto") == 0);
+        assert(strcmp(cfg.pacman_host, "auto") == 0);
+        assert(strstr(cfg.arch_utils_dir, "/var/lib") == NULL);
+        assert(strstr(cfg.arch_utils_db, "/var/lib") == NULL);
+        assert(strstr(cfg.install_dir, "/var/lib") == NULL);
+        assert(strcmp(cfg.mirror_url, "http://deb.debian.org/debian") == 0);
+        assert(strcmp(cfg.fedora_mirror_url, "https://dl.fedoraproject.org/pub/fedora/linux/releases/43/Everything/x86_64/os") == 0);
+        assert(cfg.has_rpm_repo_line == 1);
+        assert(strcmp(cfg.arch_mirror_url, "http://geo.mirror.pkgbuild.com/core/os/x86_64") == 0);
+        assert(strcmp(cfg.arch_repo_name, "core") == 0);
+        assert(cfg.has_arch_repo_line == 1);
+        assert(strcmp(cfg.suite, "trixie") == 0);
+        assert(strcmp(cfg.component, "main") == 0);
+
+        /* 18B: Dynamic expansion (~, ${VAR}, ${pwd}) */
+        setenv("AU_TEST_ENV_DIR", "/srv/lib/custom_env", 1);
+        assert(utility_tri_cfg_expand_path("${AU_TEST_ENV_DIR}/db/", exp_buf, sizeof(exp_buf)) == UTILITY_SUCCESS);
+        assert(strcmp(exp_buf, "/srv/lib/custom_env/db") == 0);
+        assert(getcwd(cwd_buf, sizeof(cwd_buf)) != NULL);
+        assert(utility_tri_cfg_expand_path("${pwd}/stage/", exp_buf, sizeof(exp_buf)) == UTILITY_SUCCESS);
+        assert(strncmp(exp_buf, cwd_buf, strlen(cwd_buf)) == 0);
+        assert(strstr(exp_buf, "/stage") != NULL);
+        setenv("HOME", "/tmp/au_home_test", 1);
+        assert(utility_tri_cfg_expand_path("~/arch-utils_dir/", exp_buf, sizeof(exp_buf)) == UTILITY_SUCCESS);
+        assert(strcmp(exp_buf, "/tmp/au_home_test/arch-utils_dir") == 0);
+
+        /* 18C: ARCH_UTILS_CONFIG_PATH env loading */
+        strcpy(tmp_cfg_path, "/tmp/au_l0_env_cfg.conf");
+        fp = fopen(tmp_cfg_path, "w");
+        assert(fp != NULL);
+        fprintf(fp, "arch-utils_db=${AU_TEST_ENV_DIR}/db\ninstall_dir=/\n");
+        fclose(fp);
+        setenv(UTILITY_CONFIG_ENV_VAR, tmp_cfg_path, 1);
+        assert(utility_tri_cfg_load_default(&cfg) == UTILITY_SUCCESS);
+        assert(strcmp(cfg.arch_utils_db, "/srv/lib/custom_env/db") == 0);
+        assert(utility_tri_cfg_resolve_paths(&cfg, UTILITY_DISTRO_DEBIAN, &paths) == UTILITY_SUCCESS);
+        assert(strcmp(paths.base_dir, "/srv/lib/custom_env/db/deb") == 0);
+        assert(utility_tri_cfg_resolve_paths(&cfg, UTILITY_DISTRO_FEDORA, &paths) == UTILITY_SUCCESS);
+        assert(strcmp(paths.base_dir, "/srv/lib/custom_env/db/rpm") == 0);
+        assert(utility_tri_cfg_resolve_paths(&cfg, UTILITY_DISTRO_ARCH, &paths) == UTILITY_SUCCESS);
+        assert(strcmp(paths.base_dir, "/srv/lib/custom_env/db/arch") == 0);
+        unsetenv(UTILITY_CONFIG_ENV_VAR);
+        unsetenv("AU_TEST_ENV_DIR");
+        remove(tmp_cfg_path);
+
+        /* 18D: Target triplet parsing & automatic sysroot DB re-anchoring */
+        utility_tri_cfg_init(&cfg);
+        assert(utility_tri_cfg_set_target_spec(&cfg, "arm64:aarch64-linux-gnu", 1) == UTILITY_SUCCESS);
+        assert(strcmp(cfg.arch, "arm64") == 0);
+        assert(strcmp(cfg.target_triplet, "aarch64-linux-gnu") == 0);
+        assert(strcmp(cfg.target_root, "/mnt/arch-utils/arm64") == 0);
+        assert(utility_tri_cfg_resolve_paths(&cfg, UTILITY_DISTRO_DEBIAN, &paths) == UTILITY_SUCCESS);
+        assert(strcmp(paths.base_dir, "/mnt/arch-utils/arm64/srv/lib/arch-utils_dir/arch-utils_db/deb") == 0);
+        assert(strcmp(paths.installed_pkg_bin,
+                      "/mnt/arch-utils/arm64/srv/lib/arch-utils_dir/arch-utils_db/deb/installed_pkg.bin") == 0);
+    }
+
+    /* TEST 19: Binary-Neutral Struct Alignment & White-Hat UI Theme Hook (Zero Runes Default) */
+    {
+        utility_ui_theme_t def_theme;
+        utility_ui_theme_t custom_theme;
+        char bar_default[256];
+        char bar_custom[256];
+        static const char *const custom_glyphs[2] = { "#", "*" };
+        size_t idx;
+
+        assert(sizeof(utility_pkg_record_t) == 560U);
+        assert((sizeof(utility_pkg_record_t) % 8U) == 0U);
+        assert(sizeof(utility_installed_record_t) == 496U);
+        assert((sizeof(utility_installed_record_t) % 8U) == 0U);
+
+        utility_ui_theme_arch_utils(&def_theme);
+        assert(strcmp(def_theme.tool_name, "arch-utils") == 0);
+        assert(def_theme.bar_glyphs == NULL);
+        utility_ui_format_progress(&def_theme, "deb-pkg", 50.0, 0, bar_default, sizeof(bar_default));
+        assert(strstr(bar_default, "deb-pkg") != NULL);
+        assert(strstr(bar_default, "==========") != NULL);
+        assert(strstr(bar_default, "50.0%") != NULL);
+        /* Verify ZERO UTF-8 Runic block bytes (0xE1 0x9A / 0xE1 0x9B) in arch-utils UI */
+        for (idx = 0; bar_default[idx] != '\0'; idx++) {
+            assert((unsigned char)bar_default[idx] < 0x80U);
+        }
+
+        /* Upper-layer custom theme plug-in verification */
+        custom_theme = def_theme;
+        custom_theme.tool_name = "custom-upper";
+        custom_theme.bar_glyphs = custom_glyphs;
+        custom_theme.bar_glyph_count = 2U;
+        utility_ui_format_progress(&custom_theme, "custom", 100.0, 0, bar_custom, sizeof(bar_custom));
+        assert(strstr(bar_custom, "#*#*") != NULL);
+        assert(strstr(bar_custom, "100.0%") != NULL);
+    }
+
+    /* TEST 20: Mandatory 3-Stage deb-pkg Flow
+     *   Stage 1: Alt-root amd64 install + ELF & ld symlink reconciliation + installed DB + LIFO uninstall
+     *   Stage 2: Cross-arch --target=arm64:aarch64-linux-gnu sysroot DB isolation & ArchGate ELF shield
+     *   Stage 3: Live-root '/' double-latch verification */
+    {
+        unsigned char ctrl_tar[4096];
+        unsigned char data_tar[8192];
+        unsigned char elf_amd64[64];
+        unsigned char elf_arm64[64];
+        const char *deb_amd64 = "/tmp/au_stage_file_amd64.deb";
+        const char *deb_arm64 = "/tmp/au_stage_file_arm64.deb";
+        const char *root_amd64 = "/tmp/au_stage1_amd64";
+        const char *root_arm64 = "/tmp/au_stage2_arm64";
+        const char *ctrl_amd64 = "Package: file\nVersion: 5.45-3\nArchitecture: amd64\n";
+        const char *ctrl_arm64 = "Package: file\nVersion: 5.45-3\nArchitecture: arm64\n";
+        size_t clen, dlen;
+        FILE *fp;
+        utility_tri_cfg_t cfg1;
+        utility_tri_cfg_t cfg2;
+        utility_repo_paths_t p1;
+        utility_repo_paths_t p2;
+        utility_installed_record_t irec;
+        char ac_matches[4][UTILITY_PKG_NAME_MAX];
+        size_t ac_cnt = 0;
+        struct stat st;
+
+        make_elf64_le_hdr(elf_amd64, 62U);  /* EM_X86_64 */
+        make_elf64_le_hdr(elf_arm64, 183U); /* EM_AARCH64 */
+
+        /* Build synthetic amd64 'file' .deb with binary + multiarch ld-linux */
+        clen = append_ustar_entry(ctrl_tar, 0, "./control", ctrl_amd64, strlen(ctrl_amd64));
+        clen = finish_ustar(ctrl_tar, clen);
+        dlen = append_ustar_entry(data_tar, 0, "./usr/bin/file", elf_amd64, sizeof(elf_amd64));
+        dlen = append_ustar_entry(data_tar, dlen, "./lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+                                  elf_amd64, sizeof(elf_amd64));
+        dlen = finish_ustar(data_tar, dlen);
+        fp = fopen(deb_amd64, "wb");
+        assert(fp != NULL);
+        fwrite("!<arch>\n", 1, 8, fp);
+        write_ar_member(fp, "debian-binary", "2.0\n", 4);
+        write_ar_member(fp, "control.tar", ctrl_tar, clen);
+        write_ar_member(fp, "data.tar", data_tar, dlen);
+        fclose(fp);
+
+        /* Build synthetic arm64 'file' .deb with binary + multiarch ld-linux */
+        clen = append_ustar_entry(ctrl_tar, 0, "./control", ctrl_arm64, strlen(ctrl_arm64));
+        clen = finish_ustar(ctrl_tar, clen);
+        dlen = append_ustar_entry(data_tar, 0, "./usr/bin/file", elf_arm64, sizeof(elf_arm64));
+        dlen = append_ustar_entry(data_tar, dlen, "./lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
+                                  elf_arm64, sizeof(elf_arm64));
+        dlen = finish_ustar(data_tar, dlen);
+        fp = fopen(deb_arm64, "wb");
+        assert(fp != NULL);
+        fwrite("!<arch>\n", 1, 8, fp);
+        write_ar_member(fp, "debian-binary", "2.0\n", 4);
+        write_ar_member(fp, "control.tar", ctrl_tar, clen);
+        write_ar_member(fp, "data.tar", data_tar, dlen);
+        fclose(fp);
+
+        /* Stage 1: Alt-root amd64 install + ELF & ld symlink + installed DB + LIFO uninstall */
+        utility_tri_cfg_init(&cfg1);
+        assert(utility_tri_cfg_set_kv(&cfg1, "install_dir", root_amd64, NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_target_spec(&cfg1, "amd64:x86_64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&cfg1, UTILITY_DISTRO_DEBIAN, &p1) == UTILITY_SUCCESS);
+        assert(strcmp(p1.base_dir, "/tmp/au_stage1_amd64/srv/lib/arch-utils_dir/arch-utils_db/deb") == 0);
+
+        assert(utility_tri_pkg_install_primitive(&cfg1, UTILITY_DISTRO_DEBIAN, deb_amd64, NULL, "amd64") == UTILITY_SUCCESS);
+        assert(stat("/tmp/au_stage1_amd64/usr/bin/file", &st) == 0);
+        assert(stat("/tmp/au_stage1_amd64/lib64/ld-linux-x86-64.so.2", &st) == 0);
+        assert(utility_installed_pkg_lookup(p1.installed_pkg_bin, "file", &irec) == UTILITY_SUCCESS);
+        assert(strcmp(irec.version, "5.45-3") == 0 && strcmp(irec.arch, "amd64") == 0);
+        assert(utility_autocomplete_prefix(p1.installed_autocomplete_bin, "fi", ac_matches, 4, &ac_cnt) == UTILITY_SUCCESS);
+        assert(ac_cnt == 1 && strcmp(ac_matches[0], "file") == 0);
+
+        /* LIFO uninstall removes extracted files & installed DB entry */
+        assert(utility_tri_pkg_remove_primitive(&cfg1, UTILITY_DISTRO_DEBIAN, "file") == UTILITY_SUCCESS);
+        assert(stat("/tmp/au_stage1_amd64/usr/bin/file", &st) != 0);
+        assert(utility_installed_pkg_lookup(p1.installed_pkg_bin, "file", &irec) != UTILITY_SUCCESS);
+
+        /* Stage 2: Cross-arch arm64:aarch64-linux-gnu isolation + ArchGate ELF rejection */
+        utility_tri_cfg_init(&cfg2);
+        assert(utility_tri_cfg_set_target_spec(&cfg2, "arm64:aarch64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_kv(&cfg2, "install_dir", root_arm64, NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&cfg2, UTILITY_DISTRO_DEBIAN, &p2) == UTILITY_SUCCESS);
+        assert(strcmp(p2.base_dir, "/tmp/au_stage2_arm64/srv/lib/arch-utils_dir/arch-utils_db/deb") == 0);
+
+        /* ArchGate MUST block amd64 .deb into arm64 sysroot with ZERO disk touch */
+        assert(utility_tri_pkg_install_primitive(&cfg2, UTILITY_DISTRO_DEBIAN, deb_amd64, NULL, "arm64") == UTILITY_ERR_ARCH_MISMATCH);
+        assert(stat("/tmp/au_stage2_arm64/usr/bin/file", &st) != 0);
+
+        /* Valid arm64 .deb succeeds, reconciles arm64 ld symlink, and isolates DB inside arm64 sysroot */
+        assert(utility_tri_pkg_install_primitive(&cfg2, UTILITY_DISTRO_DEBIAN, deb_arm64, NULL, "arm64") == UTILITY_SUCCESS);
+        assert(stat("/tmp/au_stage2_arm64/usr/bin/file", &st) == 0);
+        assert(stat("/tmp/au_stage2_arm64/lib/ld-linux-aarch64.so.1", &st) == 0);
+        assert(utility_installed_pkg_lookup(p2.installed_pkg_bin, "file", &irec) == UTILITY_SUCCESS);
+        assert(strcmp(irec.arch, "arm64") == 0);
+        /* Stage 1 DB remains completely untouched by Stage 2 */
+        assert(utility_installed_pkg_lookup(p1.installed_pkg_bin, "file", &irec) != UTILITY_SUCCESS);
+        assert(utility_tri_pkg_remove_primitive(&cfg2, UTILITY_DISTRO_DEBIAN, "file") == UTILITY_SUCCESS);
+
+        /* Stage 3: Live-root '/' double-latch check */
+        {
+            utility_tri_cfg_t live_cfg;
+            int is_live = 0;
+            utility_tri_cfg_init(&live_cfg);
+            assert(utility_tri_cfg_set_kv(&live_cfg, "install_dir", "/", NULL) == UTILITY_SUCCESS);
+            unsetenv(UTILITY_LIVE_ROOT_ENV_VAR);
+            assert(utility_tri_cfg_check_live_root(&live_cfg, &is_live) == UTILITY_ERR_LIVE_ROOT_BLOCKED);
+            assert(is_live == 1);
+            live_cfg.allow_live_root = 1;
+            assert(utility_tri_cfg_check_live_root(&live_cfg, &is_live) == UTILITY_ERR_LIVE_ROOT_BLOCKED);
+            setenv(UTILITY_LIVE_ROOT_ENV_VAR, "1", 1);
+            assert(utility_tri_cfg_check_live_root(&live_cfg, &is_live) == UTILITY_SUCCESS);
+            unsetenv(UTILITY_LIVE_ROOT_ENV_VAR);
+        }
+
+        remove(deb_amd64);
+        remove(deb_arm64);
+        (void)unlink("/tmp/au_stage1_amd64/lib64/ld-linux-x86-64.so.2");
+        (void)unlink("/tmp/au_stage2_arm64/lib/ld-linux-aarch64.so.1");
+    }
+
+    /* TEST 21: Authentic RPM EVR Version Comparator (epoch, ~, ^, numeric vs alpha) */
+    {
+        assert(utility_tri_pkg_vercmp("1.0~rc1", "1.0", UTILITY_PKG_FORMAT_RPM) < 0);
+        assert(utility_tri_pkg_vercmp("1.0~beta1", "1.0~rc1", UTILITY_PKG_FORMAT_RPM) < 0);
+        assert(utility_tri_pkg_vercmp("1.0^20260101git", "1.0", UTILITY_PKG_FORMAT_RPM) > 0);
+        assert(utility_tri_pkg_vercmp("1.0^20260101git", "1.0.1", UTILITY_PKG_FORMAT_RPM) < 0);
+        assert(utility_tri_pkg_vercmp("1:1.0-1", "2.0-1", UTILITY_PKG_FORMAT_RPM) > 0);
+        assert(utility_tri_pkg_vercmp("0:2.10-1.fc41", "2.2-1.fc41", UTILITY_PKG_FORMAT_RPM) > 0);
+        assert(utility_tri_pkg_vercmp("1.0-1", "1.0-a", UTILITY_PKG_FORMAT_RPM) > 0);
+        assert(utility_tri_pkg_vercmp("5.45-3.fc41", "5.45-3.fc41", UTILITY_PKG_FORMAT_RPM) == 0);
+    }
+
+    /* TEST 22: RPM Repodata Sync (Local primary.xml.gz + Loopback HTTP repomd.xml + repodata_hook Seam) */
+    {
+        static const char *const xml_parts[4] = {
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<metadata xmlns=\"http://linux.duke.edu/metadata/common\" packages=\"3\">\n",
+            "  <package type=\"rpm\">\n"
+            "    <name>file</name><arch>x86_64</arch>\n"
+            "    <version epoch=\"0\" ver=\"5.45\" rel=\"3.fc41\"/>\n"
+            "    <checksum type=\"sha256\" pkgid=\"YES\">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</checksum>\n"
+            "    <summary>A utility for determining file types</summary>\n"
+            "    <size package=\"78432\" installed=\"145000\" archive=\"146000\"/>\n"
+            "    <location href=\"Packages/f/file-5.45-3.fc41.x86_64.rpm\"/>\n"
+            "  </package>\n",
+            "  <package type=\"rpm\">\n"
+            "    <name>findutils</name><arch>x86_64</arch>\n"
+            "    <version epoch=\"1\" ver=\"4.10.0\" rel=\"4.fc41\"/>\n"
+            "    <checksum type=\"sha256\" pkgid=\"YES\">bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</checksum>\n"
+            "    <summary>The GNU versions of find utilities</summary>\n"
+            "    <size package=\"540000\" installed=\"1800000\" archive=\"1810000\"/>\n"
+            "    <location href=\"Packages/f/findutils-4.10.0-4.fc41.x86_64.rpm\"/>\n"
+            "  </package>\n",
+            "  <package type=\"rpm\">\n"
+            "    <name>bash</name><arch>x86_64</arch>\n"
+            "    <version epoch=\"0\" ver=\"5.2.32\" rel=\"1.fc41\"/>\n"
+            "    <checksum type=\"sha256\" pkgid=\"YES\">cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc</checksum>\n"
+            "    <summary>The GNU Bourne Again shell</summary>\n"
+            "    <size package=\"1850000\" installed=\"8200000\" archive=\"8210000\"/>\n"
+            "    <location href=\"Packages/b/bash-5.2.32-1.fc41.x86_64.rpm\"/>\n"
+            "  </package>\n"
+            "</metadata>\n"
+        };
+        char primary_xml[4096];
+        size_t pi;
+        unsigned char *gz_xml = (unsigned char *)malloc(8192U);
+        size_t gz_len;
+        const char *local_xml_gz = "/tmp/au_rpm_test_primary.xml.gz";
+        const char *rpm_stage_root = "/tmp/au_rpm_sync_stage";
+        FILE *fp;
+        utility_tri_cfg_t rcfg;
+        utility_repo_paths_t rpaths;
+        const utility_tri_repo_ops_t *rpm_ops = utility_tri_pkg_get_ops(UTILITY_DISTRO_FEDORA);
+        uint32_t pkg_cnt = 0U;
+        utility_pkg_record_t rec;
+        char ac_matches[8][UTILITY_PKG_NAME_MAX];
+        size_t ac_cnt = 0U;
+        uint16_t port = 0U;
+        int lfd;
+        rpm_repo_srv_t rsrv;
+        pthread_t tid;
+        char mirror_buf[128];
+        rpm_hook_obs_t obs;
+        utility_rpm_hooks_t hooks;
+
+        primary_xml[0] = '\0';
+        for (pi = 0U; pi < 4U; pi++) {
+            strcat(primary_xml, xml_parts[pi]);
+        }
+
+        assert(gz_xml != NULL && rpm_ops != NULL);
+        gz_len = compress_gzip_mem((const unsigned char *)primary_xml, strlen(primary_xml), gz_xml, 8192U);
+        assert(gz_len > 18U);
+
+        fp = fopen(local_xml_gz, "wb");
+        assert(fp != NULL);
+        fwrite(gz_xml, 1U, gz_len, fp);
+        fclose(fp);
+
+        utility_tri_cfg_init(&rcfg);
+        assert(utility_tri_cfg_set_kv(&rcfg, "install_dir", rpm_stage_root, NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_target_spec(&rcfg, "amd64:x86_64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&rcfg, UTILITY_DISTRO_FEDORA, &rpaths) == UTILITY_SUCCESS);
+
+        /* 22A: Direct local primary.xml.gz indexing */
+        assert(rpm_ops->index_from_file(&rcfg, local_xml_gz, &pkg_cnt) == UTILITY_SUCCESS);
+        assert(pkg_cnt == 3U);
+        assert(utility_pkginfo_lookup(rpaths.pkginfo_bin, "file", &rec) == UTILITY_SUCCESS);
+        assert(strcmp(rec.version, "5.45-3.fc41") == 0);
+        assert(strcmp(rec.arch, "x86_64") == 0);
+        assert(utility_pkginfo_lookup(rpaths.pkginfo_bin, "findutils", &rec) == UTILITY_SUCCESS);
+        assert(strcmp(rec.version, "1:4.10.0-4.fc41") == 0);
+        assert(utility_autocomplete_prefix(rpaths.autocomplete_bin, "fi", ac_matches, 8U, &ac_cnt) == UTILITY_SUCCESS);
+        assert(ac_cnt == 2U);
+        assert(strcmp(ac_matches[0], "file") == 0 && strcmp(ac_matches[1], "findutils") == 0);
+
+        /* 22B: Loopback HTTP rpm_sync_index() + repodata_hook seam + build_download_jobs() */
+        lfd = l0_bind_loopback_tcp(&port);
+        rsrv.listen_fd = lfd;
+        rsrv.primary_gz = gz_xml;
+        rsrv.primary_gz_len = gz_len;
+        assert(pthread_create(&tid, NULL, rpm_repo_loopback_worker, &rsrv) == 0);
+
+        memset(&obs, 0, sizeof(obs));
+        memset(&hooks, 0, sizeof(hooks));
+        hooks.repodata_hook = on_test_rpm_repodata;
+        hooks.repodata_ctx = &obs;
+        utility_tri_pkg_rpm_set_hooks(&hooks);
+
+        sprintf(mirror_buf, "http://127.0.0.1:%u/fedora/41/x86_64/os", (unsigned int)port);
+        assert(utility_tri_cfg_set_kv(&rcfg, "fedora_mirror_url", mirror_buf, NULL) == UTILITY_SUCCESS);
+        pkg_cnt = 0U;
+        assert(utility_tri_pkg_sync_index(&rcfg, UTILITY_DISTRO_FEDORA, NULL, NULL, &pkg_cnt) == UTILITY_SUCCESS);
+        pthread_join(tid, NULL);
+        close(lfd);
+        utility_tri_pkg_rpm_set_hooks(NULL);
+
+        assert(pkg_cnt == 3U);
+        assert(obs.repodata_calls >= 1 && strcmp(obs.last_repodata_type, "filelists") == 0);
+
+        /* Verify build_download_jobs() produces exact mirror URL + SHA256 */
+        {
+            const char *want[1];
+            utility_dl_job_t jobs[1];
+            char urls[1][UTILITY_CFG_URL_MAX];
+            char dests[1][UTILITY_CFG_PATH_MAX];
+            char shas[1][65];
+            size_t jcnt = 0U;
+            want[0] = "file";
+            assert(rpm_ops->build_download_jobs(&rcfg, want, 1U, jobs, urls, dests, shas, &jcnt) == UTILITY_SUCCESS);
+            assert(jcnt == 1U);
+            assert(strstr(urls[0], "/fedora/41/x86_64/os/Packages/f/file-5.45-3.fc41.x86_64.rpm") != NULL);
+            assert(strcmp(shas[0], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == 0);
+        }
+
+        remove(local_xml_gz);
+        free(gz_xml);
+    }
+
+    /* TEST 23: Mandatory 3-Stage rpm-pkg Flow + All Guardrails
+     *   Stage 1: Alt-root amd64 gzip .rpm with 2501B unaligned signature skip, omitted tag 1125
+     *            payload magic fallback, nlink=2 deferred-payload CPIO hardlinked ELF binary,
+     *            verify_sig + policy_hook seams, FHS ld-linux reconciliation, DB & LIFO remove
+     *   Stage 2: Cross-arch arm64:aarch64-linux-gnu zstd .rpm + ArchGate ELF shield + noarch ELF trap
+     *   Stage 3: Live-root '/' double-latch check on Fedora RPM install & remove */
+    {
+        unsigned char cpio_buf[16384];
+        unsigned char elf_amd64[64];
+        unsigned char elf_arm64[64];
+        const char *rpm_amd64 = "/tmp/au_rpm_stage_file_amd64.rpm";
+        const char *rpm_arm64 = "/tmp/au_rpm_stage_file_arm64.rpm";
+        const char *rpm_noarch_bad = "/tmp/au_rpm_stage_noarch_elf.rpm";
+        const char *root_amd64 = "/tmp/au_rpm_stage1_amd64";
+        const char *root_arm64 = "/tmp/au_rpm_stage2_arm64";
+        size_t clen;
+        utility_tri_cfg_t cfg1;
+        utility_tri_cfg_t cfg2;
+        utility_repo_paths_t p1;
+        utility_repo_paths_t p2;
+        utility_installed_record_t irec;
+        struct stat st1, st2, st_ld;
+        rpm_hook_obs_t obs;
+        utility_rpm_hooks_t hooks;
+
+        make_elf64_le_hdr(elf_amd64, 62U);  /* EM_X86_64 */
+        make_elf64_le_hdr(elf_arm64, 183U); /* EM_AARCH64 */
+
+        /* Stage 1 synthetic amd64 .rpm:
+         * - 2501B unaligned OpenPGP-style signature store (padded to 2504B dynamically)
+         * - Tag 1125 omitted (forces leading payload magic-byte sniff for gzip 1F 8B)
+         * - SVR4 newc deferred-payload hardlink pair (ino=777, nlink=2):
+         *     1st entry ./usr/bin/rpmhard_a has filesize=0
+         *     2nd entry ./usr/bin/rpmhard_b carries the 64-byte amd64 ELF payload
+         * - Plus ./lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 for FHS ld reconciliation */
+        clen = 0U;
+        clen = append_cpio_newc_entry(cpio_buf, clen, "./usr/bin/rpmhard_a", 777U, 0100755U, 2U, NULL, 0U);
+        clen = append_cpio_newc_entry(cpio_buf, clen, "./usr/bin/rpmhard_b", 777U, 0100755U, 2U, elf_amd64, sizeof(elf_amd64));
+        clen = append_cpio_newc_entry(cpio_buf, clen, "./lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", 778U, 0100755U, 1U, elf_amd64, sizeof(elf_amd64));
+        clen = finish_cpio_newc(cpio_buf, clen);
+        write_synthetic_rpm(rpm_amd64, "rpmhard", "2.1", "4.fc41", "x86_64", cpio_buf, clen, 0, 1, 2501U);
+
+        /* Stage 2 synthetic arm64 zstd .rpm */
+        clen = 0U;
+        clen = append_cpio_newc_entry(cpio_buf, clen, "./usr/bin/rpmarm", 801U, 0100755U, 1U, elf_arm64, sizeof(elf_arm64));
+        clen = append_cpio_newc_entry(cpio_buf, clen, "./lib/aarch64-linux-gnu/ld-linux-aarch64.so.1", 802U, 0100755U, 1U, elf_arm64, sizeof(elf_arm64));
+        clen = finish_cpio_newc(cpio_buf, clen);
+        write_synthetic_rpm(rpm_arm64, "rpmarm", "3.0", "1.fc41", "aarch64", cpio_buf, clen, 1, 0, 64U);
+
+        /* Malicious noarch .rpm smuggling a native ELF binary -> ArchGate MUST reject */
+        clen = 0U;
+        clen = append_cpio_newc_entry(cpio_buf, clen, "./usr/bin/sneaky_elf", 901U, 0100755U, 1U, elf_amd64, sizeof(elf_amd64));
+        clen = finish_cpio_newc(cpio_buf, clen);
+        write_synthetic_rpm(rpm_noarch_bad, "sneaky", "1.0", "1.fc41", "noarch", cpio_buf, clen, 0, 0, 32U);
+
+        /* Run Stage 1 with verify_sig + policy_hook seams enabled */
+        memset(&obs, 0, sizeof(obs));
+        memset(&hooks, 0, sizeof(hooks));
+        hooks.verify_sig = on_test_rpm_sig;
+        hooks.verify_sig_ctx = &obs;
+        hooks.policy_hook = on_test_rpm_policy;
+        hooks.policy_ctx = &obs;
+        utility_tri_pkg_rpm_set_hooks(&hooks);
+
+        utility_tri_cfg_init(&cfg1);
+        assert(utility_tri_cfg_set_kv(&cfg1, "install_dir", root_amd64, NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_target_spec(&cfg1, "amd64:x86_64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&cfg1, UTILITY_DISTRO_FEDORA, &p1) == UTILITY_SUCCESS);
+        assert(strcmp(p1.base_dir, "/tmp/au_rpm_stage1_amd64/srv/lib/arch-utils_dir/arch-utils_db/rpm") == 0);
+
+        assert(utility_tri_pkg_install_primitive(&cfg1, UTILITY_DISTRO_FEDORA, rpm_amd64, NULL, "amd64") == UTILITY_SUCCESS);
+        utility_tri_pkg_rpm_set_hooks(NULL);
+
+        /* Verify extension seams fired + dynamic 8-byte signature padding worked (16 + 2501 -> 2520) */
+        assert(obs.sig_calls == 1 && obs.saw_pgp == 1);
+        assert(obs.last_sig_aligned == 16U + 2504U);
+        assert(obs.policy_calls >= 2);
+
+        /* Verify CPIO nlink=2 deferred-payload hardlink materialization (BOTH files 64 bytes & same inode!) */
+        assert(stat("/tmp/au_rpm_stage1_amd64/usr/bin/rpmhard_a", &st1) == 0);
+        assert(stat("/tmp/au_rpm_stage1_amd64/usr/bin/rpmhard_b", &st2) == 0);
+        assert(st1.st_size == 64 && st2.st_size == 64);
+        assert(st1.st_ino == st2.st_ino && st1.st_nlink >= 2);
+        assert(stat("/tmp/au_rpm_stage1_amd64/lib64/ld-linux-x86-64.so.2", &st_ld) == 0);
+
+        /* Verify installed_pkg.bin & installed_autocomplete.bin under /srv/lib */
+        assert(utility_installed_pkg_lookup(p1.installed_pkg_bin, "rpmhard", &irec) == UTILITY_SUCCESS);
+        assert(strcmp(irec.version, "2.1-4.fc41") == 0 && strcmp(irec.arch, "x86_64") == 0);
+
+        /* Verify LIFO uninstall cleanly removes both hardlinks & DB record */
+        assert(utility_tri_pkg_remove_primitive(&cfg1, UTILITY_DISTRO_FEDORA, "rpmhard") == UTILITY_SUCCESS);
+        assert(stat("/tmp/au_rpm_stage1_amd64/usr/bin/rpmhard_a", &st1) != 0);
+        assert(stat("/tmp/au_rpm_stage1_amd64/usr/bin/rpmhard_b", &st2) != 0);
+        assert(utility_installed_pkg_lookup(p1.installed_pkg_bin, "rpmhard", &irec) != UTILITY_SUCCESS);
+
+        /* Stage 2: Cross-arch arm64:aarch64-linux-gnu zstd .rpm + ArchGate shields */
+        utility_tri_cfg_init(&cfg2);
+        assert(utility_tri_cfg_set_target_spec(&cfg2, "arm64:aarch64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_kv(&cfg2, "install_dir", root_arm64, NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&cfg2, UTILITY_DISTRO_FEDORA, &p2) == UTILITY_SUCCESS);
+
+        /* ArchGate MUST reject amd64 .rpm on arm64 target with ZERO disk touch */
+        assert(utility_tri_pkg_install_primitive(&cfg2, UTILITY_DISTRO_FEDORA, rpm_amd64, NULL, "arm64") == UTILITY_ERR_ARCH_MISMATCH);
+        assert(stat("/tmp/au_rpm_stage2_arm64/usr/bin/rpmhard_b", &st1) != 0);
+
+        /* ArchGate MUST reject noarch .rpm smuggling native ELF with ZERO disk touch */
+        assert(utility_tri_pkg_install_primitive(&cfg2, UTILITY_DISTRO_FEDORA, rpm_noarch_bad, NULL, "arm64") == UTILITY_ERR_ARCH_MISMATCH);
+        assert(stat("/tmp/au_rpm_stage2_arm64/usr/bin/sneaky_elf", &st1) != 0);
+
+        /* Valid arm64 zstd .rpm installs cleanly & isolates DB inside arm64 sysroot */
+        assert(utility_tri_pkg_install_primitive(&cfg2, UTILITY_DISTRO_FEDORA, rpm_arm64, NULL, "arm64") == UTILITY_SUCCESS);
+        assert(stat("/tmp/au_rpm_stage2_arm64/usr/bin/rpmarm", &st1) == 0 && st1.st_size == 64);
+        assert(stat("/tmp/au_rpm_stage2_arm64/lib/ld-linux-aarch64.so.1", &st_ld) == 0);
+        assert(utility_installed_pkg_lookup(p2.installed_pkg_bin, "rpmarm", &irec) == UTILITY_SUCCESS);
+        assert(strcmp(irec.arch, "aarch64") == 0);
+        assert(utility_installed_pkg_lookup(p1.installed_pkg_bin, "rpmarm", &irec) != UTILITY_SUCCESS);
+        assert(utility_tri_pkg_remove_primitive(&cfg2, UTILITY_DISTRO_FEDORA, "rpmarm") == UTILITY_SUCCESS);
+        assert(stat("/tmp/au_rpm_stage2_arm64/usr/bin/rpmarm", &st1) != 0);
+
+        /* Stage 3: Live-root '/' double-latch check on Fedora RPM install & remove */
+        {
+            utility_tri_cfg_t live_cfg;
+            utility_tri_cfg_init(&live_cfg);
+            assert(utility_tri_cfg_set_kv(&live_cfg, "install_dir", "/", NULL) == UTILITY_SUCCESS);
+            unsetenv(UTILITY_LIVE_ROOT_ENV_VAR);
+            assert(utility_tri_pkg_install_primitive(&live_cfg, UTILITY_DISTRO_FEDORA, rpm_amd64, NULL, "amd64") == UTILITY_ERR_LIVE_ROOT_BLOCKED);
+            assert(utility_tri_pkg_remove_primitive(&live_cfg, UTILITY_DISTRO_FEDORA, "rpmhard") == UTILITY_ERR_LIVE_ROOT_BLOCKED);
+        }
+
+        remove(rpm_amd64);
+        remove(rpm_arm64);
+        remove(rpm_noarch_bad);
+        (void)unlink("/tmp/au_rpm_stage1_amd64/lib64/ld-linux-x86-64.so.2");
+        (void)unlink("/tmp/au_rpm_stage2_arm64/lib/ld-linux-aarch64.so.1");
+    }
+
+    /* TEST 24: Unified Context-Aware Dropdown Shell Completion Engine (COMP_LINE / COMP_POINT) */
+    {
+        utility_tri_cfg_t ccfg;
+        utility_repo_paths_t cpaths;
+        utility_installed_record_t irec;
+        const char *tmp_out = "/tmp/au_rpm_comp_out.txt";
+        char line_buf[512];
+        char comp_buf[2048];
+        FILE *fp;
+        size_t nread;
+
+        utility_tri_cfg_init(&ccfg);
+        assert(utility_tri_cfg_set_kv(&ccfg, "install_dir", "/tmp/au_rpm_sync_stage", NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_target_spec(&ccfg, "amd64:x86_64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&ccfg, UTILITY_DISTRO_FEDORA, &cpaths) == UTILITY_SUCCESS);
+
+        /* Seed one installed RPM record for --uninstall completion */
+        memset(&irec, 0, sizeof(irec));
+        strcpy(irec.name, "rpmtestpkg");
+        strcpy(irec.version, "1.0-1.fc41");
+        strcpy(irec.arch, "amd64");
+        assert(utility_tri_pkg_record_installed(&cpaths, &irec) == UTILITY_SUCCESS);
+
+        /* 24A: Multi-arch --target=arm64: triplet dropdown (preserves '=' and ':') */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "arch-utils --target=arm64:");
+        assert(utility_tri_pkg_complete_line(&ccfg, UTILITY_DISTRO_FEDORA, UTILITY_COMPLETE_MODE_ARCHUTILS,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "--target=arm64:aarch64-linux-gnu") != NULL);
+
+        /* 24B: Repo mmap autocomplete + duplicate suppression for rpm-pkg --install */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "arch-utils --root=/tmp/au_rpm_sync_stage rpm-pkg --install file f");
+        assert(utility_tri_pkg_complete_line(&ccfg, UTILITY_DISTRO_DEBIAN, UTILITY_COMPLETE_MODE_ARCHUTILS,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "findutils") != NULL);
+        /* 'file' already appeared on the command line -> MUST be suppressed */
+        assert(strstr(comp_buf, "file\n") == NULL);
+
+        /* 24C: Installed mmap autocomplete for util_dvf remove */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "util_dvf --root=/tmp/au_rpm_sync_stage remove rpm");
+        assert(utility_tri_pkg_complete_line(&ccfg, UTILITY_DISTRO_FEDORA, UTILITY_COMPLETE_MODE_DVF,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "rpmtestpkg") != NULL);
+
+        /* 24D: Completion script generator outputs COMP_LINE/COMP_POINT dropdown hook */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        utility_tri_pkg_print_completion_script("util_dvf", fp);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "COMP_LINE") != NULL && strstr(comp_buf, "--complete-line") != NULL);
+
+        assert(utility_tri_pkg_remove_installed(&cpaths, "rpmtestpkg") == UTILITY_SUCCESS);
+        remove(tmp_out);
+    }
+
+    /* TEST 25: Authentic ALPM / Arch libalpm vercmp Semantics */
+    {
+        assert(utility_tri_pkg_vercmp("1.0a", "1.0", UTILITY_PKG_FORMAT_ALPM) < 0);
+        assert(utility_tri_pkg_vercmp("1.0rc1", "1.0", UTILITY_PKG_FORMAT_ALPM) < 0);
+        assert(utility_tri_pkg_vercmp("1.0", "1.0.a", UTILITY_PKG_FORMAT_ALPM) < 0);
+        assert(utility_tri_pkg_vercmp("1.0.a", "1.0.1", UTILITY_PKG_FORMAT_ALPM) < 0);
+        assert(utility_tri_pkg_vercmp("1:1.0-1", "2.0-1", UTILITY_PKG_FORMAT_ALPM) > 0);
+        assert(utility_tri_pkg_vercmp("5.2.32-2", "5.2.32-1", UTILITY_PKG_FORMAT_ALPM) > 0);
+        assert(utility_tri_pkg_vercmp("5.2.32", "5.2.32-1", UTILITY_PKG_FORMAT_ALPM) == 0);
+        assert(utility_tri_pkg_vercmp("1.10-1", "1.2-1", UTILITY_PKG_FORMAT_ALPM) > 0);
+    }
+
+    /* TEST 26: Arch ALPM core.db Sync (Local .db.tar.gz + Loopback HTTP + db_hook Seam) */
+    {
+        static const char desc_bash[] =
+            "%FILENAME%\nbash-5.2.32-1-x86_64.pkg.tar.zst\n\n"
+            "%NAME%\nbash\n\n"
+            "%VERSION%\n5.2.32-1\n\n"
+            "%CSIZE%\n1850000\n\n"
+            "%SHA256SUM%\n1111111111111111111111111111111111111111111111111111111111111111\n\n"
+            "%ARCH%\nx86_64\n\n";
+        static const char desc_file[] =
+            "%FILENAME%\nfile-5.45-1-x86_64.pkg.tar.zst\n\n"
+            "%NAME%\nfile\n\n"
+            "%VERSION%\n5.45-1\n\n"
+            "%CSIZE%\n410000\n\n"
+            "%SHA256SUM%\n2222222222222222222222222222222222222222222222222222222222222222\n\n"
+            "%ARCH%\nx86_64\n\n";
+        static const char desc_findutils[] =
+            "%FILENAME%\nfindutils-4.10.0-1-x86_64.pkg.tar.zst\n\n"
+            "%NAME%\nfindutils\n\n"
+            "%VERSION%\n4.10.0-1\n\n"
+            "%CSIZE%\n520000\n\n"
+            "%SHA256SUM%\n3333333333333333333333333333333333333333333333333333333333333333\n\n"
+            "%ARCH%\nx86_64\n\n";
+        unsigned char *db_tar = (unsigned char *)malloc(16384U);
+        unsigned char *db_gz = (unsigned char *)malloc(16384U);
+        size_t tlen = 0U, gz_len;
+        const char *local_db = "/tmp/au_arch_test_core.db.tar.gz";
+        const char *arch_stage = "/tmp/au_arch_sync_stage";
+        FILE *fp;
+        utility_tri_cfg_t acfg;
+        utility_repo_paths_t apaths;
+        const utility_tri_repo_ops_t *alpm_ops = utility_tri_pkg_get_ops(UTILITY_DISTRO_ARCH);
+        uint32_t pkg_cnt = 0U;
+        utility_pkg_record_t rec;
+        char ac_matches[8][UTILITY_PKG_NAME_MAX];
+        size_t ac_cnt = 0U;
+        uint16_t port = 0U;
+        int lfd;
+        alpm_repo_srv_t asrv;
+        pthread_t tid;
+        char mirror_buf[128];
+        alpm_hook_obs_t obs;
+        utility_alpm_hooks_t hooks;
+
+        assert(db_tar != NULL && db_gz != NULL && alpm_ops != NULL);
+        tlen = append_ustar_entry(db_tar, tlen, "bash-5.2.32-1/desc", desc_bash, strlen(desc_bash));
+        tlen = append_ustar_entry(db_tar, tlen, "file-5.45-1/desc", desc_file, strlen(desc_file));
+        tlen = append_ustar_entry(db_tar, tlen, "findutils-4.10.0-1/desc", desc_findutils, strlen(desc_findutils));
+        tlen = finish_ustar(db_tar, tlen);
+        gz_len = compress_gzip_mem(db_tar, tlen, db_gz, 16384U);
+        assert(gz_len > 18U);
+
+        fp = fopen(local_db, "wb");
+        assert(fp != NULL);
+        fwrite(db_gz, 1U, gz_len, fp);
+        fclose(fp);
+
+        utility_tri_cfg_init(&acfg);
+        assert(utility_tri_cfg_set_kv(&acfg, "install_dir", arch_stage, NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_target_spec(&acfg, "amd64:x86_64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&acfg, UTILITY_DISTRO_ARCH, &apaths) == UTILITY_SUCCESS);
+
+        /* 26A: Local core.db.tar.gz indexing */
+        assert(alpm_ops->index_from_file(&acfg, local_db, &pkg_cnt) == UTILITY_SUCCESS);
+        assert(pkg_cnt == 3U);
+        assert(utility_pkginfo_lookup(apaths.pkginfo_bin, "file", &rec) == UTILITY_SUCCESS);
+        assert(strcmp(rec.version, "5.45-1") == 0 && strcmp(rec.arch, "x86_64") == 0);
+        assert(utility_autocomplete_prefix(apaths.autocomplete_bin, "fi", ac_matches, 8U, &ac_cnt) == UTILITY_SUCCESS);
+        assert(ac_cnt == 2U && strcmp(ac_matches[0], "file") == 0 && strcmp(ac_matches[1], "findutils") == 0);
+
+        /* 26B: Loopback HTTP alpm_sync_index() + db_hook seam + build_download_jobs() */
+        lfd = l0_bind_loopback_tcp(&port);
+        asrv.listen_fd = lfd;
+        asrv.db_gz = db_gz;
+        asrv.db_gz_len = gz_len;
+        assert(pthread_create(&tid, NULL, alpm_repo_loopback_worker, &asrv) == 0);
+
+        memset(&obs, 0, sizeof(obs));
+        memset(&hooks, 0, sizeof(hooks));
+        hooks.db_hook = on_test_alpm_db;
+        hooks.db_ctx = &obs;
+        utility_tri_pkg_alpm_set_hooks(&hooks);
+
+        sprintf(mirror_buf, "http://127.0.0.1:%u/core/os/x86_64", (unsigned int)port);
+        assert(utility_tri_cfg_set_kv(&acfg, "arch_mirror_url", mirror_buf, NULL) == UTILITY_SUCCESS);
+        pkg_cnt = 0U;
+        assert(utility_tri_pkg_sync_index(&acfg, UTILITY_DISTRO_ARCH, NULL, NULL, &pkg_cnt) == UTILITY_SUCCESS);
+        pthread_join(tid, NULL);
+        close(lfd);
+        utility_tri_pkg_alpm_set_hooks(NULL);
+
+        assert(pkg_cnt == 3U && obs.db_calls == 3);
+
+        {
+            const char *want[1];
+            utility_dl_job_t jobs[1];
+            char urls[1][UTILITY_CFG_URL_MAX];
+            char dests[1][UTILITY_CFG_PATH_MAX];
+            char shas[1][65];
+            size_t jcnt = 0U;
+            want[0] = "file";
+            assert(alpm_ops->build_download_jobs(&acfg, want, 1U, jobs, urls, dests, shas, &jcnt) == UTILITY_SUCCESS);
+            assert(jcnt == 1U);
+            assert(strstr(urls[0], "/core/os/x86_64/file-5.45-1-x86_64.pkg.tar.zst") != NULL);
+            assert(strcmp(shas[0], "2222222222222222222222222222222222222222222222222222222222222222") == 0);
+        }
+
+        remove(local_db);
+        free(db_tar);
+        free(db_gz);
+    }
+
+    /* TEST 27: Mandatory 3-Stage arch-pkg Flow + Dot-Metadata Quarantine + arch=any ELF Shield */
+    {
+        unsigned char elf_amd64[64];
+        unsigned char elf_arm64[64];
+        const char *pkg_amd64 = "/tmp/au_arch_file_amd64.pkg.tar.zst";
+        const char *pkg_arm64 = "/tmp/au_arch_file_arm64.pkg.tar.gz";
+        const char *pkg_any_bad = "/tmp/au_arch_any_elf.pkg.tar.gz";
+        const char *root_amd64 = "/tmp/au_arch_stage1_amd64";
+        const char *root_arm64 = "/tmp/au_arch_stage2_arm64";
+        utility_tri_cfg_t cfg1, cfg2;
+        utility_repo_paths_t p1, p2;
+        utility_installed_record_t irec;
+        struct stat st;
+        alpm_hook_obs_t obs;
+        utility_alpm_hooks_t hooks;
+
+        make_elf64_le_hdr(elf_amd64, 62U);
+        make_elf64_le_hdr(elf_arm64, 183U);
+
+        build_synthetic_alpm_pkg(
+            pkg_amd64,
+            "pkgname = archtool\npkgver = 3.1-2\narch = x86_64\n",
+            "usr/bin/archtool", elf_amd64, sizeof(elf_amd64),
+            "lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", elf_amd64, sizeof(elf_amd64),
+            1 /* zstd */
+        );
+        build_synthetic_alpm_pkg(
+            pkg_arm64,
+            "pkgname = archarm\npkgver = 1.4-1\narch = aarch64\n",
+            "usr/bin/archarm", elf_arm64, sizeof(elf_arm64),
+            "lib/aarch64-linux-gnu/ld-linux-aarch64.so.1", elf_arm64, sizeof(elf_arm64),
+            0 /* gzip */
+        );
+        build_synthetic_alpm_pkg(
+            pkg_any_bad,
+            "pkgname = archsneak\npkgver = 1.0-1\narch = any\n",
+            "usr/bin/sneaky_elf", elf_arm64, sizeof(elf_arm64),
+            NULL, NULL, 0U,
+            0 /* gzip */
+        );
+
+        /* Stage 1: Alt-root amd64 .pkg.tar.zst + dot-metadata quarantine + hooks + LIFO remove */
+        utility_tri_cfg_init(&cfg1);
+        assert(utility_tri_cfg_set_kv(&cfg1, "install_dir", root_amd64, NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_target_spec(&cfg1, "amd64:x86_64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&cfg1, UTILITY_DISTRO_ARCH, &p1) == UTILITY_SUCCESS);
+
+        memset(&obs, 0, sizeof(obs));
+        memset(&hooks, 0, sizeof(hooks));
+        hooks.verify_sig = on_test_alpm_sig;
+        hooks.verify_sig_ctx = &obs;
+        hooks.policy_hook = on_test_alpm_policy;
+        hooks.policy_ctx = &obs;
+        utility_tri_pkg_alpm_set_hooks(&hooks);
+
+        assert(utility_tri_pkg_install_primitive(&cfg1, UTILITY_DISTRO_ARCH, pkg_amd64, NULL, "amd64") == UTILITY_SUCCESS);
+        utility_tri_pkg_alpm_set_hooks(NULL);
+
+        assert(obs.sig_calls == 1 && obs.policy_calls >= 2);
+        assert(stat("/tmp/au_arch_stage1_amd64/usr/bin/archtool", &st) == 0 && st.st_size == 64);
+        assert(stat("/tmp/au_arch_stage1_amd64/lib64/ld-linux-x86-64.so.2", &st) == 0);
+        /* Dot-metadata MUST be quarantined in /srv/lib DB and NEVER extracted into target_root! */
+        assert(stat("/tmp/au_arch_stage1_amd64/.PKGINFO", &st) != 0);
+        assert(stat("/tmp/au_arch_stage1_amd64/.MTREE", &st) != 0);
+        assert(stat("/tmp/au_arch_stage1_amd64/.BUILDINFO", &st) != 0);
+        assert(stat("/tmp/au_arch_stage1_amd64/.INSTALL", &st) != 0);
+        assert(stat("/tmp/au_arch_stage1_amd64/srv/lib/arch-utils_dir/arch-utils_db/arch/installed/archtool/.PKGINFO", &st) == 0);
+        assert(stat("/tmp/au_arch_stage1_amd64/srv/lib/arch-utils_dir/arch-utils_db/arch/installed/archtool/.MTREE", &st) == 0);
+        assert(utility_installed_pkg_lookup(p1.installed_pkg_bin, "archtool", &irec) == UTILITY_SUCCESS);
+        assert(strcmp(irec.version, "3.1-2") == 0 && strcmp(irec.arch, "x86_64") == 0);
+
+        /* LIFO uninstall removes payload + quarantined metadata + DB entry */
+        assert(utility_tri_pkg_remove_primitive(&cfg1, UTILITY_DISTRO_ARCH, "archtool") == UTILITY_SUCCESS);
+        assert(stat("/tmp/au_arch_stage1_amd64/usr/bin/archtool", &st) != 0);
+        assert(utility_installed_pkg_lookup(p1.installed_pkg_bin, "archtool", &irec) != UTILITY_SUCCESS);
+
+        /* Stage 2: Cross-arch arm64 + ArchGate shields (wrong-arch & arch=any ELF smuggling) */
+        utility_tri_cfg_init(&cfg2);
+        assert(utility_tri_cfg_set_target_spec(&cfg2, "arm64:aarch64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_kv(&cfg2, "install_dir", root_arm64, NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&cfg2, UTILITY_DISTRO_ARCH, &p2) == UTILITY_SUCCESS);
+
+        assert(utility_tri_pkg_install_primitive(&cfg2, UTILITY_DISTRO_ARCH, pkg_amd64, NULL, "arm64") == UTILITY_ERR_ARCH_MISMATCH);
+        assert(stat("/tmp/au_arch_stage2_arm64/usr/bin/archtool", &st) != 0);
+
+        assert(utility_tri_pkg_install_primitive(&cfg2, UTILITY_DISTRO_ARCH, pkg_any_bad, NULL, "arm64") == UTILITY_ERR_ARCH_MISMATCH);
+        assert(stat("/tmp/au_arch_stage2_arm64/usr/bin/sneaky_elf", &st) != 0);
+
+        assert(utility_tri_pkg_install_primitive(&cfg2, UTILITY_DISTRO_ARCH, pkg_arm64, NULL, "arm64") == UTILITY_SUCCESS);
+        assert(stat("/tmp/au_arch_stage2_arm64/usr/bin/archarm", &st) == 0 && st.st_size == 64);
+        assert(stat("/tmp/au_arch_stage2_arm64/lib/ld-linux-aarch64.so.1", &st) == 0);
+        assert(utility_installed_pkg_lookup(p2.installed_pkg_bin, "archarm", &irec) == UTILITY_SUCCESS);
+        assert(strcmp(irec.arch, "aarch64") == 0);
+        assert(utility_installed_pkg_lookup(p1.installed_pkg_bin, "archarm", &irec) != UTILITY_SUCCESS);
+        assert(utility_tri_pkg_remove_primitive(&cfg2, UTILITY_DISTRO_ARCH, "archarm") == UTILITY_SUCCESS);
+        assert(stat("/tmp/au_arch_stage2_arm64/usr/bin/archarm", &st) != 0);
+
+        /* Stage 3: Live-root '/' double-latch on Arch ALPM install & remove */
+        {
+            utility_tri_cfg_t live_cfg;
+            utility_tri_cfg_init(&live_cfg);
+            assert(utility_tri_cfg_set_kv(&live_cfg, "install_dir", "/", NULL) == UTILITY_SUCCESS);
+            unsetenv(UTILITY_LIVE_ROOT_ENV_VAR);
+            assert(utility_tri_pkg_install_primitive(&live_cfg, UTILITY_DISTRO_ARCH, pkg_amd64, NULL, "amd64") == UTILITY_ERR_LIVE_ROOT_BLOCKED);
+            assert(utility_tri_pkg_remove_primitive(&live_cfg, UTILITY_DISTRO_ARCH, "archtool") == UTILITY_ERR_LIVE_ROOT_BLOCKED);
+        }
+
+        remove(pkg_amd64);
+        remove(pkg_arm64);
+        remove(pkg_any_bad);
+        (void)unlink("/tmp/au_arch_stage1_amd64/lib64/ld-linux-x86-64.so.2");
+        (void)unlink("/tmp/au_arch_stage2_arm64/lib/ld-linux-aarch64.so.1");
+    }
+
+    /* TEST 28: Unified pacfiend & arch-pkg Dropdown Completion Engine */
+    {
+        utility_tri_cfg_t pcfg;
+        utility_repo_paths_t ppaths;
+        utility_installed_record_t irec;
+        const char *tmp_out = "/tmp/au_arch_comp_out.txt";
+        char line_buf[512];
+        char comp_buf[2048];
+        FILE *fp;
+        size_t nread;
+
+        utility_tri_cfg_init(&pcfg);
+        assert(utility_tri_cfg_set_kv(&pcfg, "install_dir", "/tmp/au_arch_sync_stage", NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_target_spec(&pcfg, "amd64:x86_64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&pcfg, UTILITY_DISTRO_ARCH, &ppaths) == UTILITY_SUCCESS);
+
+        memset(&irec, 0, sizeof(irec));
+        strcpy(irec.name, "archinstpkg");
+        strcpy(irec.version, "2.0-1");
+        strcpy(irec.arch, "x86_64");
+        assert(utility_tri_pkg_record_installed(&ppaths, &irec) == UTILITY_SUCCESS);
+
+        /* 28A: pacfiend --target=riscv64: triplet completion */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "pacfiend --target=riscv64:");
+        assert(utility_tri_pkg_complete_line(&pcfg, UTILITY_DISTRO_ARCH, UTILITY_COMPLETE_MODE_PACFIEND,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "--target=riscv64:riscv64-linux-gnu") != NULL);
+
+        /* 28B: pacfiend --install repo mmap + duplicate suppression */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "pacfiend --root=/tmp/au_arch_sync_stage --install file f");
+        assert(utility_tri_pkg_complete_line(&pcfg, UTILITY_DISTRO_ARCH, UTILITY_COMPLETE_MODE_PACFIEND,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "findutils") != NULL);
+        assert(strstr(comp_buf, "file\n") == NULL);
+
+        /* 28C: pacfiend --uninstall installed mmap completion */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "pacfiend --root=/tmp/au_arch_sync_stage --uninstall arch");
+        assert(utility_tri_pkg_complete_line(&pcfg, UTILITY_DISTRO_ARCH, UTILITY_COMPLETE_MODE_PACFIEND,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "archinstpkg") != NULL);
+
+        /* 28D: pacfiend --completion-script output */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        utility_tri_pkg_print_completion_script("pacfiend", fp);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "_pacfiend_complete") != NULL && strstr(comp_buf, "COMP_LINE") != NULL);
+
+        assert(utility_tri_pkg_remove_installed(&ppaths, "archinstpkg") == UTILITY_SUCCESS);
+        remove(tmp_out);
+    }
+
+    /* TEST 29: Unified Master Autocomplete Pass (Callback, Path/~/, Root Precedence, 5-Tool Isolation) */
+    {
+        utility_tri_cfg_t ucfg;
+        utility_repo_paths_t upaths;
+        utility_installed_record_t uirec;
+        const char *tmp_out = "/tmp/au_unified_comp_out.txt";
+        const char *fake_home = "/tmp/au_fake_home_ac";
+        const char *fake_sub = "/tmp/au_fake_home_ac/sysroot_alpha";
+        const char *fake_cfg = "/tmp/au_fake_home_ac/test-ac.conf";
+        const char *orig_home = getenv("HOME");
+        char saved_home[512];
+        int had_home = 0;
+        char line_buf[512];
+        char comp_buf[4096];
+        FILE *fp;
+        size_t nread;
+
+        if (orig_home) {
+            strncpy(saved_home, orig_home, sizeof(saved_home) - 1U);
+            saved_home[sizeof(saved_home) - 1U] = '\0';
+            had_home = 1;
+        }
+        (void)mkdir(fake_home, 0755);
+        (void)mkdir(fake_sub, 0755);
+        fp = fopen(fake_cfg, "wb");
+        assert(fp != NULL);
+        fprintf(fp, "# test config\n");
+        fclose(fp);
+
+        utility_tri_cfg_init(&ucfg);
+        assert(utility_tri_cfg_set_kv(&ucfg, "install_dir", "/tmp/au_arch_sync_stage", NULL) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_set_target_spec(&ucfg, "amd64:x86_64-linux-gnu", 0) == UTILITY_SUCCESS);
+        assert(utility_tri_cfg_resolve_paths(&ucfg, UTILITY_DISTRO_ARCH, &upaths) == UTILITY_SUCCESS);
+
+        memset(&uirec, 0, sizeof(uirec));
+        strcpy(uirec.name, "zinst_only_pkg");
+        strcpy(uirec.version, "1.0-1");
+        strcpy(uirec.arch, "x86_64");
+        assert(utility_tri_pkg_record_installed(&upaths, &uirec) == UTILITY_SUCCESS);
+
+        /* 29A: Explicit --root= MUST take precedence over a later --target= on the line */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "pacfiend --root=/tmp/au_arch_sync_stage --target=amd64:x86_64-linux-gnu --purge zinst");
+        assert(utility_tri_pkg_complete_line(&ucfg, UTILITY_DISTRO_ARCH, UTILITY_COMPLETE_MODE_PACFIEND,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "zinst_only_pkg") != NULL);
+
+        /* 29B: --root=~/ tilde expansion preserves ~/ in emitted candidates and filters dir-only */
+        assert(setenv("HOME", fake_home, 1) == 0);
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "runepkg --root=~/sys");
+        assert(utility_tri_pkg_complete_line(&ucfg, UTILITY_DISTRO_DEBIAN, UTILITY_COMPLETE_MODE_RUNEPKG,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "--root=~/sysroot_alpha/") != NULL);
+        assert(strstr(comp_buf, "test-ac.conf") == NULL);
+
+        /* 29C: --config=~/ allows files and preserves ~/ */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "arch-utils --config=~/test-");
+        assert(utility_tri_pkg_complete_line(&ucfg, UTILITY_DISTRO_DEBIAN, UTILITY_COMPLETE_MODE_ARCHUTILS,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "--config=~/test-ac.conf") != NULL);
+
+        if (had_home) {
+            (void)setenv("HOME", saved_home, 1);
+        }
+
+        /* 29D: crackpkg mode flags & --format= / --target= completion */
+        fp = fopen(tmp_out, "wb");
+        assert(fp != NULL);
+        strcpy(line_buf, "crackpkg --format=z");
+        assert(utility_tri_pkg_complete_line(&ucfg, UTILITY_DISTRO_ARCH, UTILITY_COMPLETE_MODE_CRACKPKG,
+                                             line_buf, strlen(line_buf), 99U, fp) == UTILITY_SUCCESS);
+        fclose(fp);
+        fp = fopen(tmp_out, "rb");
+        assert(fp != NULL);
+        nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+        comp_buf[nread] = '\0';
+        fclose(fp);
+        assert(strstr(comp_buf, "--format=zst") != NULL);
+
+        /* 29E: Collision-free Zsh-safe completion scripts for all 5 tools */
+        {
+            static const char *const tools[5] = {
+                "arch-utils", "runepkg", "util_dvf", "pacfiend", "crackpkg"
+            };
+            static const char *const fns[5] = {
+                "_arch_utils_complete", "_runepkg_complete", "_util_dvf_complete",
+                "_pacfiend_complete", "_crackpkg_complete"
+            };
+            int ti;
+            for (ti = 0; ti < 5; ti++) {
+                fp = fopen(tmp_out, "wb");
+                assert(fp != NULL);
+                utility_tri_pkg_print_completion_script(tools[ti], fp);
+                fclose(fp);
+                fp = fopen(tmp_out, "rb");
+                assert(fp != NULL);
+                nread = fread(comp_buf, 1U, sizeof(comp_buf) - 1U, fp);
+                comp_buf[nread] = '\0';
+                fclose(fp);
+                assert(strstr(comp_buf, fns[ti]) != NULL);
+                assert(strstr(comp_buf, "BASH_VERSION") != NULL);
+                assert(strstr(comp_buf, "COMP_WORDBREAKS") != NULL);
+            }
+        }
+
+        assert(utility_tri_pkg_remove_installed(&upaths, "zinst_only_pkg") == UTILITY_SUCCESS);
+        remove(fake_cfg);
+        (void)rmdir(fake_sub);
+        (void)rmdir(fake_home);
+        remove(tmp_out);
+    }
+
+    printf("ALL 29 LAYER 0 ARCH-UTILS TESTS PASSED (TRI-DISTRO DEB + RPM + ARCH/ALPM + UNIFIED AUTOCOMPLETE VERIFIED)\n");
     return 0;
 }

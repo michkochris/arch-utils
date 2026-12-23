@@ -1,5 +1,7 @@
 # ==============================================================================
 # Arch-Utils Master Makefile — Zero-Dependency C89 Primitives & Package Helpers
+# Staged cleanly: _install/bin/arch-utils, _install/lib/libarchutils.[a|so],
+# _install/include/omnivault.h (Zero symlink shadowing)
 # ==============================================================================
 
 # --- COLOR DEFINITIONS (Light-Themed / Vibrant Sci-Fi Palette) ---
@@ -15,7 +17,7 @@ C_WHITE   = \033[1;37m
 
 CC       ?= gcc
 CXX      ?= g++
-AR       ?= ar
+AR       = llvm-ar
 PREFIX   ?= /usr/local
 DESTDIR  ?=
 
@@ -32,27 +34,19 @@ CXXFLAGS = -std=c++17 -Wall -Wextra -O3 -DNDEBUG -I. $(STATIC_FLAGS)
 SO_FLAGS = -fPIC -fvisibility=hidden
 LIBS     = -pthread $(STATIC_FLAGS)
 
-INSTALL_DIR = _install
+INSTALL_DIR = _build_stage_4
 BIN_DIR     = $(INSTALL_DIR)/bin
 LIB_DIR     = $(INSTALL_DIR)/lib
 INC_DIR     = $(INSTALL_DIR)/include
 
-# Pure ANSI C89 Layer 0 canonical source inventory (30 zero-dependency modules)
-C_SOURCES = utility_config.c utility_state.c utility_stream.c utility_http_fsm.c utility_net.c utility_h2.c utility_h3.c \
-            utility_tri_pkg.c utility_tri_pkg_deb.c utility_tri_pkg_rpm.c utility_tri_pkg_alpm.c \
-            utility_digestion.c utility_defensive.c utility_host.c utility_antimatter.c \
-            utility_deflate.c utility_xz.c utility_zstd.c \
-            utility_truematter.c utility_rawmatter.c utility_neomatter.c utility_voidmatter.c \
-            utility_mirrormatter.c utility_spinmatter.c utility_darkmatter.c utility_fluxmatter.c \
-            utility_oddmatter.c utility_submatter.c utility_exomatter.c utility_nullmatter.c
+# Pure ANSI C89 Layer 0 canonical source inventory (auto-discovered utility modules)
+C_SOURCES = $(filter-out arch_utils_main.c test_layer0.c utility_md5sums.c, $(notdir $(wildcard utility_*.c)))
 
 LIB_OBJS  = $(C_SOURCES:.c=.pic.o)
 STD_OBJS  = $(C_SOURCES:.c=.o)
 
-APPLETS   = mkdir rm cp ln chmod chown touch readlink ar tar gzip gunzip xz unxz zstd unzstd md5sum sha256sum
-
 .DEFAULT_GOAL := all
-.PHONY: all shared static check-purity audit-layer0 test-layer0 test-zstd-real clean clean-all install
+.PHONY: all shared static check-purity audit-layer0 test-layer0 test-zstd-real clean clean-all install uninstall
 
 all: check-purity shared static $(BIN_DIR)/arch-utils arch-utils
 	@printf "$(C_GREEN)$(C_BOLD)==> [Arch-Utils] Pure C89 Suite Built & Staged in $(INSTALL_DIR)/!$(C_RESET)\n"
@@ -70,14 +64,6 @@ check-purity:
 %.o: %.c
 	@printf "$(C_BLUE)  [CC]     $(C_SKY)%-30s$(C_RESET)\n" "$<"
 	@$(CC) $(CFLAGS) -c $< -o $@
-
-%.o: %.cpp
-	@printf "$(C_CYAN)  [CXX]    $(C_SKY)%-30s$(C_RESET)\n" "$<"
-	@$(CXX) $(CXXFLAGS) -c $< -o $@
-
-%.o: %.cc
-	@printf "$(C_CYAN)  [CXX]    $(C_SKY)%-30s$(C_RESET)\n" "$<"
-	@$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(LIB_DIR)/libarchutils.a: $(STD_OBJS)
 	@mkdir -p $(LIB_DIR)
@@ -100,10 +86,9 @@ arch-utils: arch_utils_main.c $(LIB_DIR)/libarchutils.a
 
 $(BIN_DIR)/arch-utils: arch-utils
 	@mkdir -p $(BIN_DIR) $(INC_DIR)
-	@cp -f arch-utils $(BIN_DIR)/arch-utils
-	@cp -f utility_*.h $(INC_DIR)/ 2>/dev/null || true
-	@printf "$(C_AZURE)==> Staging Applet Rescue Symlinks inside $(BIN_DIR)/...$(C_RESET)\n"
-	@cd $(BIN_DIR) && for applet in $(APPLETS); do ln -sf arch-utils $$applet 2>/dev/null || true; done
+	@/bin/cp arch-utils $(BIN_DIR)/arch-utils
+	@if [ -f omnivault.h ]; then /bin/cp omnivault.h $(INC_DIR)/omnivault.h; fi
+	@printf "$(C_AZURE)==> Staged clean arch-utils standalone executable and master header in $(INSTALL_DIR)/...$(C_RESET)\n"
 
 audit-layer0: $(LIB_DIR)/libarchutils.a
 	@printf "$(C_CYAN)$(C_BOLD)==> Auditing libarchutils.a undefined symbols (nm -u)...$(C_RESET)\n"
@@ -135,7 +120,29 @@ test-zstd-real: arch-utils
 	@rm -f /tmp/sh_1.zst /tmp/sh_3.zst /tmp/sh_19.zst /tmp/sh_our.zst
 
 clean:
-	@printf "$(C_BLUE)==> Purging Arch-Utils Object Files and Staging Directory...$(C_RESET)\n"
-	@rm -rf *.o *.pic.o *.d test_layer0 arch-utils $(INSTALL_DIR)
+	@printf "$(C_BLUE)==> Purging Arch-Utils Object Files and Staging Directories...$(C_RESET)\n"
+	@rm -rf *.o *.pic.o *.d test_layer0 arch-utils $(INSTALL_DIR) _install
 
 clean-all: clean
+
+install: all
+	@mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include/archutils $(DESTDIR)/etc/arch-utils
+	@/bin/cp $(BIN_DIR)/arch-utils $(DESTDIR)$(PREFIX)/bin/arch-utils
+	@chmod 755 $(DESTDIR)$(PREFIX)/bin/arch-utils
+	@/bin/cp $(LIB_DIR)/libarchutils.a $(LIB_DIR)/libarchutils.so $(DESTDIR)$(PREFIX)/lib/
+	@ln -sf libarchutils.so $(DESTDIR)$(PREFIX)/lib/libarchutils.so.1
+	@/bin/cp utility_*.h $(DESTDIR)$(PREFIX)/include/archutils/ 2>/dev/null || true
+	@rm -f $(DESTDIR)/etc/arch-utils/arch-utils-config $(DESTDIR)/etc/arch-utils-config
+	@if [ -f arch-utils-config ]; then \
+		/bin/cp arch-utils-config $(DESTDIR)$(PREFIX)/etc/arch-utils/arch-utils-config 2>/dev/null || /bin/cp arch-utils-config $(DESTDIR)/etc/arch-utils/arch-utils-config; \
+		printf "$(C_AZURE)==> Config forcefully removed and replaced at $(DESTDIR)/etc/arch-utils/arch-utils-config for testing.$(C_RESET)\n"; \
+	fi
+	@printf "$(C_GREEN)==> Installation complete under $(PREFIX).$(C_RESET)\n"
+
+uninstall:
+	@rm -f $(DESTDIR)$(PREFIX)/bin/arch-utils
+	@rm -f $(DESTDIR)$(PREFIX)/lib/libarchutils.a $(DESTDIR)$(PREFIX)/lib/libarchutils.so $(DESTDIR)$(PREFIX)/lib/libarchutils.so.1
+	@rm -rf $(DESTDIR)$(PREFIX)/include/archutils
+	@rm -f $(DESTDIR)/etc/arch-utils/arch-utils-config
+	@rmdir $(DESTDIR)/etc/arch-utils 2>/dev/null || true
+	@printf "$(C_GREEN)==> Uninstallation complete.$(C_RESET)\n"

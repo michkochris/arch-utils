@@ -1,0 +1,21 @@
+[ zenith /home/michkochris/arch-utils/arch-utils ]# arch-utils
+ar         chmod      deb        ln         readlink   rpm-pkg    touch
+arch       chown      deb-pkg    md5sum     rm         sha256sum  xz
+arch-pkg   cp         gzip       mkdir      rpm        tar        zstd
+[ zenith /home/michkochris/arch-utils/arch-utils ]# arch-utils --
+--allow-live-root    --config=            --root=              --target=
+--completion-script  --help               --sysroot=
+[ zenith /home/michkochris/arch-utils/arch-utils ]# arch-utils deb-pkg --update
+[arch-utils] Starting deb-pkg repository sync (amd64:x86_64-linux-gnu)...
+  -> deb-pkg                   [=-------------------]   5.6%
+[arch-utils] Error: deb-pkg sync failed (code -5)
+[ zenith /home/michkochris/arch-utils/arch-utils ]# arch-utils arch-pkg --update
+[arch-utils] Starting arch-pkg repository sync (amd64:x86_64-linux-gnu)...
+  -> arch-pkg                  [====================] 100.0%
+[arch-utils] Update complete! Indexed 300 packages into /srv/lib/arch-utils_dir/install_dir/srv/lib/arch-utils_dir/arch-utils_db/arch
+[ zenith /home/michkochris/arch-utils/arch-utils ]# rm -rf /srv/lib/arch-utils_dir/install_dir/srv/
+[ zenith /home/michkochris/arch-utils/arch-utils ]# arch-utils rpm-pkg --update
+[arch-utils] Starting rpm-pkg repository sync (amd64:x86_64-linux-gnu)...
+
+[arch-utils] Error: rpm-pkg sync failed (code -8)
+[ zenith /home/michkochris/arch-utils/arch-utils ]#
