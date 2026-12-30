@@ -74,7 +74,7 @@ TARGET_A   = $(LIB_DIR)/libarchutils.a
 TARGET_SO  = $(LIB_DIR)/libarchutils.so
 
 .DEFAULT_GOAL := all
-.PHONY: all shared static binary arch-utils check-purity audit-layer0 test-layer0 test-tls13-hybrid test-rpm-v6 test-hybrid-suite test-layer0-security test-security-audit test-pkg-batch-proof test-zstd-real clean clean-all install uninstall
+.PHONY: all shared static binary arch-utils check-purity audit-layer0 test-layer0 test-gen2-phase1 test-gen2-phase1-proof test-gen2-phase2 test-gen2-phase2-proof test-gen2-phase3 test-gen2-phase3-proof test-gen2-phase4a test-gen2-phase4a-proof test-gen2-phase4b test-gen2-phase4b-proof test-tls13-hybrid test-rpm-v6 test-hybrid-suite test-layer0-security test-security-audit test-pkg-batch-proof test-zstd-real clean clean-all install uninstall
 
 all: check-purity static shared binary
 	@printf "$(C_GREEN)$(C_BOLD)==> [Arch-Utils] Pure C89 Suite Built & Staged in $(INSTALL_DIR)/ (Zero Symlinks)!$(C_RESET)\n"
@@ -136,6 +136,61 @@ test-layer0: test_layer0.c $(TARGET_A)
 	@rm -f $(BIN_DIR)/test_layer0
 	@printf "$(C_GREEN)$(C_BOLD)ALL LAYER 0 ARCH-UTILS TESTS PASSED!$(C_RESET)\n"
 
+test-gen2-phase1: test_phase1_gen2.c $(TARGET_A)
+	@mkdir -p $(BIN_DIR)
+	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [1] (portable/slice/arena/intern) test suite...$(C_RESET)\n"
+	@$(CC) $(CFLAGS) test_phase1_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase1_gen2
+	@$(BIN_DIR)/test_phase1_gen2
+	@rm -f $(BIN_DIR)/test_phase1_gen2
+	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [1] TESTS PASSED!$(C_RESET)\n"
+
+test-gen2-phase1-proof:
+	@bash ./test_phase1_gen2_proof.sh
+
+test-gen2-phase2: test_phase2_gen2.c $(TARGET_A)
+	@mkdir -p $(BIN_DIR)
+	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [2] (utility_lexer) test suite...$(C_RESET)\n"
+	@$(CC) $(CFLAGS) test_phase2_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase2_gen2
+	@$(BIN_DIR)/test_phase2_gen2
+	@rm -f $(BIN_DIR)/test_phase2_gen2
+	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [2] TESTS PASSED!$(C_RESET)\n"
+
+test-gen2-phase2-proof:
+	@bash ./test_phase2_gen2_proof.sh
+
+test-gen2-phase3: test_phase3_gen2.c $(TARGET_A)
+	@mkdir -p $(BIN_DIR)
+	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [3] (utility_expr) test suite...$(C_RESET)\n"
+	@$(CC) $(CFLAGS) test_phase3_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase3_gen2
+	@$(BIN_DIR)/test_phase3_gen2
+	@rm -f $(BIN_DIR)/test_phase3_gen2
+	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [3] TESTS PASSED!$(C_RESET)\n"
+
+test-gen2-phase3-proof:
+	@bash ./test_phase3_gen2_proof.sh
+
+test-gen2-phase4a: test_phase4a_gen2.c $(TARGET_A)
+	@mkdir -p $(BIN_DIR)
+	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [4a] (utility_regex) test suite...$(C_RESET)\n"
+	@$(CC) $(CFLAGS) test_phase4a_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase4a_gen2
+	@$(BIN_DIR)/test_phase4a_gen2
+	@rm -f $(BIN_DIR)/test_phase4a_gen2
+	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [4a] TESTS PASSED!$(C_RESET)\n"
+
+test-gen2-phase4a-proof:
+	@bash ./test_phase4a_gen2_proof.sh
+
+test-gen2-phase4b: test_phase4b_gen2.c $(TARGET_A)
+	@mkdir -p $(BIN_DIR)
+	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [4b] (utility_diff) test suite...$(C_RESET)\n"
+	@$(CC) $(CFLAGS) test_phase4b_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase4b_gen2
+	@$(BIN_DIR)/test_phase4b_gen2
+	@rm -f $(BIN_DIR)/test_phase4b_gen2
+	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [4b] TESTS PASSED!$(C_RESET)\n"
+
+test-gen2-phase4b-proof:
+	@bash ./test_phase4b_gen2_proof.sh
+
 test-tls13-hybrid: test_tls13_hybrid.c
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Hybrid PQC TLS 1.3 (FIPS 202/203 + RFC 10024) test suite...$(C_RESET)\n"
@@ -190,7 +245,7 @@ test-zstd-real: $(TARGET_BIN)
 clean:
 	@printf "$(C_YELLOW)==> [Arch-Utils] Cleaning object files and stray root binaries...$(C_RESET)\n"
 	@rm -f *.o *.l0.o *.l0pic.o *.pic.o *.d *.gcda *.gcno \
-	       arch-utils test_layer0 test_tls13_hybrid libarchutils.a libarchutils.so *.exe
+	       arch-utils test_layer0 test_phase1_gen2 test_phase2_gen2 test_phase3_gen2 test_phase4a_gen2 test_phase4b_gen2 test_tls13_hybrid libarchutils.a libarchutils.so *.exe
 
 clean-all: clean
 	@printf "$(C_RED)==> [Arch-Utils] Deep cleaning $(INSTALL_DIR)/ and legacy staging dirs...$(C_RESET)\n"

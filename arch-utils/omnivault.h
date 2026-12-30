@@ -55,6 +55,12 @@ extern "C" {
 #include "utility_cpio.h"
 #include "utility_digestion.h"
 #include "utility_defensive.h"
+#include "utility_slice.h"
+#include "utility_arena.h"
+#include "utility_lexer.h"
+#include "utility_expr.h"
+#include "utility_regex.h"
+#include "utility_diff.h"
 #include "utility_host.h"
 
 /* ============================================================================
