@@ -10,7 +10,8 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$SCRIPT_DIR"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT_DIR"
 
 PASS_COUNT=0
 TOTAL_CHECKS=13
@@ -34,10 +35,10 @@ if make -f Makefile.arch-utils clean >/dev/null 2>&1 && \
    make -f Makefile.arch-utils TLS_HYBRID=1 static binary >"$BUILD_LOG" 2>&1 && \
    gcc -std=c89 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef -O2 \
        -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -I. \
-       test_tls13_hybrid.c _install/lib/libarchutils.a -o _install/bin/test_tls13_hybrid >>"$BUILD_LOG" 2>&1 && \
+       "$SCRIPT_DIR/test_tls13_hybrid.c" _install/lib/libarchutils.a -o _install/bin/test_tls13_hybrid >>"$BUILD_LOG" 2>&1 && \
    gcc -std=c89 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef -O2 \
        -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -I. \
-       test_rpm_v6.c _install/lib/libarchutils.a -o _install/bin/test_rpm_v6 >>"$BUILD_LOG" 2>&1; then
+       "$SCRIPT_DIR/test_rpm_v6.c" _install/lib/libarchutils.a -o _install/bin/test_rpm_v6 >>"$BUILD_LOG" 2>&1; then
     WARN_CNT=$(grep -ci 'warning:' "$BUILD_LOG" || true)
     if [ "$WARN_CNT" -eq 0 ]; then
         echo "[BUILD]   TLS_HYBRID=1 | arch-utils | C89 strict | 0 warnings"

@@ -10,7 +10,8 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$SCRIPT_DIR"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT_DIR"
 
 WORK_DIR="/tmp/layer0_sec_audit_$$"
 REPORT_FILE="$SCRIPT_DIR/layer0_security_audit_results.txt"
@@ -40,9 +41,9 @@ if make -f Makefile.arch-utils clean >/dev/null 2>&1 && \
    make -f Makefile.arch-utils TLS_HYBRID=1 static binary >"$BUILD_LOG" 2>&1 && \
    gcc -std=c89 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef -O2 \
        -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -I. \
-       test_layer0_security.c _install/lib/libarchutils.a -o "$WORK_DIR/test_layer0_security" >>"$BUILD_LOG" 2>&1 && \
+       "$SCRIPT_DIR/test_layer0_security.c" _install/lib/libarchutils.a -o "$WORK_DIR/test_layer0_security" >>"$BUILD_LOG" 2>&1 && \
    g++ -std=c++20 -Wall -Wextra -Werror -O2 -I. \
-       test_omni_ffi_guard.cc omni_guard.cc omni_security.cc _install/lib/libarchutils.a \
+       "$SCRIPT_DIR/test_omni_ffi_guard.cc" omni_guard.cc omni_security.cc _install/lib/libarchutils.a \
        -o "$WORK_DIR/test_omni_ffi_guard" >>"$BUILD_LOG" 2>&1; then
     WARN_CNT=$(grep -ci 'warning:' "$BUILD_LOG" || true)
     if [ "$WARN_CNT" -eq 0 ]; then
@@ -77,10 +78,10 @@ for src in $SAN_SRCS; do
 done
 if [ "$SAN_BUILD_OK" -eq 1 ] && \
    ar rcs "$WORK_DIR/libarchutils_san.a" "$SAN_OBJ_DIR"/*.o >>"$SAN_LOG" 2>&1 && \
-   gcc $SAN_FLAGS test_tls13_hybrid.c "$WORK_DIR/libarchutils_san.a" -pthread -o "$WORK_DIR/san_tls" >>"$SAN_LOG" 2>&1 && \
-   gcc $SAN_FLAGS test_rpm_v6.c "$WORK_DIR/libarchutils_san.a" -pthread -o "$WORK_DIR/san_rpm" >>"$SAN_LOG" 2>&1 && \
-   gcc $SAN_FLAGS test_layer0_security.c "$WORK_DIR/libarchutils_san.a" -pthread -o "$WORK_DIR/san_sec" >>"$SAN_LOG" 2>&1 && \
-   gcc $SAN_FLAGS test_layer0.c "$WORK_DIR/libarchutils_san.a" -pthread -o "$WORK_DIR/san_layer0" >>"$SAN_LOG" 2>&1; then
+   gcc $SAN_FLAGS "$SCRIPT_DIR/test_tls13_hybrid.c" "$WORK_DIR/libarchutils_san.a" -pthread -o "$WORK_DIR/san_tls" >>"$SAN_LOG" 2>&1 && \
+   gcc $SAN_FLAGS "$SCRIPT_DIR/test_rpm_v6.c" "$WORK_DIR/libarchutils_san.a" -pthread -o "$WORK_DIR/san_rpm" >>"$SAN_LOG" 2>&1 && \
+   gcc $SAN_FLAGS "$SCRIPT_DIR/test_layer0_security.c" "$WORK_DIR/libarchutils_san.a" -pthread -o "$WORK_DIR/san_sec" >>"$SAN_LOG" 2>&1 && \
+   gcc $SAN_FLAGS "$SCRIPT_DIR/test_layer0.c" "$WORK_DIR/libarchutils_san.a" -pthread -o "$WORK_DIR/san_layer0" >>"$SAN_LOG" 2>&1; then
     export ASAN_OPTIONS="detect_leaks=0:halt_on_error=1"
     export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
     for bin in "$WORK_DIR/san_tls" "$WORK_DIR/san_rpm" "$WORK_DIR/san_sec" "$WORK_DIR/san_layer0"; do

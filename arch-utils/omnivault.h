@@ -61,13 +61,18 @@ extern "C" {
 #include "utility_expr.h"
 #include "utility_regex.h"
 #include "utility_diff.h"
+#include "utility_resolver.h"
+#include "utility_psychic.h"
+#include "utility_cmd.h"
 #include "utility_host.h"
 
 /* ============================================================================
    2. UPPER ECHELON & FFI BRIDGE HEADERS (omni_bridge.h)
    ============================================================================ */
-#if __has_include("omni_bridge.h")
-#include "omni_bridge.h"
+#ifdef __has_include
+  #if __has_include("omni_bridge.h")
+    #include "omni_bridge.h"
+  #endif
 #endif
 
 /* ============================================================================
@@ -79,6 +84,8 @@ OMNI_API int omni_library_init(void);
 OMNI_API int omni_dispatch_call(const char *applet_name, int argc, char **argv);
 OMNI_API const char* omni_get_version(void);
 OMNI_API void omni_print_version(void);
+OMNI_API void omni_print_applet_version(const char *applet_name, int standalone_mode);
+OMNI_API void omni_print_applet_help(const char *applet_name, int standalone_mode);
 OMNI_API int omni_autocomplete_query(const char *prefix, char ***results_out);
 
 #ifdef __cplusplus

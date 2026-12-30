@@ -11,7 +11,8 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT_DIR"
 
 RUN_LIVE=0
 if [ "${1:-}" = "--live" ]; then
@@ -29,7 +30,7 @@ CC_BIN="$(command -v clang 2>/dev/null || command -v gcc)"
 mkdir -p _install/bin
 "$CC_BIN" -std=c89 -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 \
     -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef -O2 -I. \
-    test_tls13_hybrid.c _install/lib/libarchutils.a -pthread \
+    "$SCRIPT_DIR/test_tls13_hybrid.c" _install/lib/libarchutils.a -pthread \
     -o _install/bin/test_tls13_hybrid
 
 echo "==> [2/3] Running FIPS 202 + FIPS 203 KATs & RFC 10024 Wire Audit..."
@@ -106,7 +107,7 @@ if [ "$RUN_LIVE" -eq 1 ]; then
     make -f "$MAKE_FILE" TLS_HYBRID=1 _install/lib/libarchutils.a >/dev/null
     "$CC_BIN" -std=c89 -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 \
         -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef -O2 -I. \
-        test_tls13_hybrid.c _install/lib/libarchutils.a -pthread \
+        "$SCRIPT_DIR/test_tls13_hybrid.c" _install/lib/libarchutils.a -pthread \
         -o _install/bin/test_tls13_hybrid
     _install/bin/test_tls13_hybrid --connect pq.cloudflareresearch.com 443 pq.cloudflareresearch.com
     _install/bin/test_tls13_hybrid --connect fedoraproject.org 443 fedoraproject.org

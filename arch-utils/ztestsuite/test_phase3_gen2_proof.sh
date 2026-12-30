@@ -6,7 +6,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT_DIR"
 
 CC="${CC:-gcc}"
 CXX="${CXX:-g++}"
@@ -52,7 +53,7 @@ echo "  STATUS: PASS"
 
 echo "[4/7] ASan + UBSan Phase [3] adversarial test suite"
 "$CC" $C89_FLAGS $SAN_FLAGS \
-    test_phase3_gen2.c utility_expr.c utility_lexer.c utility_slice.c utility_arena.c utility_state.c utility_security.c \
+    "$SCRIPT_DIR/test_phase3_gen2.c" utility_expr.c utility_lexer.c utility_slice.c utility_arena.c utility_state.c utility_security.c \
     -o "$TMP_BIN_SAN"
 UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
 ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" \

@@ -23,22 +23,41 @@ PREFIX     ?= /usr/local
 DESTDIR    ?=
 ETCDIR     ?= /etc
 
+# --- DUAL TOOLCHAIN AUTO-DETECTION (GCC DEFAULT <-> CLANG NOS) ---
 ifeq ($(TOOLCHAIN),auto)
-  ifneq ($(shell command -v clang 2>/dev/null),)
-    EFFECTIVE_TOOLCHAIN := clang
+  ifneq ($(filter undefined default,$(origin CC)),)
+    ifneq ($(shell command -v gcc 2>/dev/null),)
+      EFFECTIVE_TOOLCHAIN := gcc
+    else ifneq ($(shell command -v clang 2>/dev/null),)
+      EFFECTIVE_TOOLCHAIN := clang
+    else
+      EFFECTIVE_TOOLCHAIN := gcc
+    endif
   else
-    EFFECTIVE_TOOLCHAIN := gcc
+    ifneq ($(findstring clang,$(CC))$(findstring clang,$(shell $(CC) --version 2>/dev/null)),)
+      EFFECTIVE_TOOLCHAIN := clang
+    else
+      EFFECTIVE_TOOLCHAIN := gcc
+    endif
   endif
 else
   EFFECTIVE_TOOLCHAIN := $(TOOLCHAIN)
 endif
 
 ifeq ($(EFFECTIVE_TOOLCHAIN),clang)
-  CC     ?= clang
+  ifneq ($(filter undefined default,$(origin CC)),)
+    CC := clang
+  else ifeq ($(TOOLCHAIN),clang)
+    CC := clang
+  endif
   AR     := $(if $(shell command -v llvm-ar 2>/dev/null),llvm-ar,ar)
   RANLIB := $(if $(shell command -v llvm-ranlib 2>/dev/null),llvm-ranlib,ranlib)
 else
-  CC     ?= gcc
+  ifneq ($(filter undefined default,$(origin CC)),)
+    CC := gcc
+  else ifeq ($(TOOLCHAIN),gcc)
+    CC := gcc
+  endif
   AR     := $(if $(shell command -v gcc-ar 2>/dev/null),gcc-ar,ar)
   RANLIB := $(if $(shell command -v gcc-ranlib 2>/dev/null),gcc-ranlib,ranlib)
 endif
@@ -61,10 +80,11 @@ INSTALL_DIR = _install
 BIN_DIR     = $(INSTALL_DIR)/bin
 LIB_DIR     = $(INSTALL_DIR)/lib
 INC_DIR     = $(INSTALL_DIR)/include
+TEST_DIR   ?= ztestsuite
 
 # Pure ANSI C89 Layer 0 canonical source inventory (mutual-exclusion TLS driver toggle)
 TLS_EXCLUDE = $(if $(filter 1,$(TLS_HYBRID)),utility_tls13.c,utility_tls13_hybrid.c)
-C_SOURCES   = $(filter-out arch_utils_main.c test_layer0.c test_tls13_hybrid.c utility_md5sums.c $(TLS_EXCLUDE), $(sort $(notdir $(wildcard utility_*.c))))
+C_SOURCES   = $(filter-out arch_utils_main.c utility_md5sums.c $(TLS_EXCLUDE), $(sort $(notdir $(wildcard utility_*.c))))
 
 STD_OBJS  = $(C_SOURCES:.c=.l0.o)
 PIC_OBJS  = $(C_SOURCES:.c=.l0pic.o)
@@ -74,7 +94,7 @@ TARGET_A   = $(LIB_DIR)/libarchutils.a
 TARGET_SO  = $(LIB_DIR)/libarchutils.so
 
 .DEFAULT_GOAL := all
-.PHONY: all shared static binary arch-utils check-purity audit-layer0 test-layer0 test-gen2-phase1 test-gen2-phase1-proof test-gen2-phase2 test-gen2-phase2-proof test-gen2-phase3 test-gen2-phase3-proof test-gen2-phase4a test-gen2-phase4a-proof test-gen2-phase4b test-gen2-phase4b-proof test-tls13-hybrid test-rpm-v6 test-hybrid-suite test-layer0-security test-security-audit test-pkg-batch-proof test-zstd-real clean clean-all install uninstall
+.PHONY: all shared static binary arch-utils check-purity audit-layer0 test-layer0 test-gen2-phase1 test-gen2-phase1-proof test-gen2-phase2 test-gen2-phase2-proof test-gen2-phase3 test-gen2-phase3-proof test-gen2-phase4a test-gen2-phase4a-proof test-gen2-phase4b test-gen2-phase4b-proof test-tls13-hybrid test-rpm-v6 test-hybrid-suite test-layer0-security test-security-audit test-pkg-batch-proof test-resolver test-resolver-proof test-layer0-lockdown test-layer0-lockdown-proof test-psychic test-psychic-proof test-zstd-real clean clean-all install uninstall
 
 all: check-purity static shared binary
 	@printf "$(C_GREEN)$(C_BOLD)==> [Arch-Utils] Pure C89 Suite Built & Staged in $(INSTALL_DIR)/ (Zero Symlinks)!$(C_RESET)\n"
@@ -128,104 +148,137 @@ audit-layer0: $(TARGET_A)
 	@rm -f /tmp/.au_def.txt /tmp/.au_undef.txt /tmp/.au_ext.txt
 	@printf "$(C_GREEN)$(C_BOLD)==> AUDIT PASSED: Zero external compression libs, zero extern global leaks!$(C_RESET)\n"
 
-test-layer0: test_layer0.c $(TARGET_A)
+test-layer0: $(TEST_DIR)/test_layer0.c $(TARGET_A)
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Layer 0 standalone test suite...$(C_RESET)\n"
-	@$(CC) $(CFLAGS) test_layer0.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_layer0
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_layer0.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_layer0
 	@$(BIN_DIR)/test_layer0
 	@rm -f $(BIN_DIR)/test_layer0
 	@printf "$(C_GREEN)$(C_BOLD)ALL LAYER 0 ARCH-UTILS TESTS PASSED!$(C_RESET)\n"
 
-test-gen2-phase1: test_phase1_gen2.c $(TARGET_A)
+test-gen2-phase1: $(TEST_DIR)/test_phase1_gen2.c $(TARGET_A)
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [1] (portable/slice/arena/intern) test suite...$(C_RESET)\n"
-	@$(CC) $(CFLAGS) test_phase1_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase1_gen2
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_phase1_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase1_gen2
 	@$(BIN_DIR)/test_phase1_gen2
 	@rm -f $(BIN_DIR)/test_phase1_gen2
 	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [1] TESTS PASSED!$(C_RESET)\n"
 
 test-gen2-phase1-proof:
-	@bash ./test_phase1_gen2_proof.sh
+	@bash $(TEST_DIR)/test_phase1_gen2_proof.sh
 
-test-gen2-phase2: test_phase2_gen2.c $(TARGET_A)
+test-gen2-phase2: $(TEST_DIR)/test_phase2_gen2.c $(TARGET_A)
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [2] (utility_lexer) test suite...$(C_RESET)\n"
-	@$(CC) $(CFLAGS) test_phase2_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase2_gen2
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_phase2_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase2_gen2
 	@$(BIN_DIR)/test_phase2_gen2
 	@rm -f $(BIN_DIR)/test_phase2_gen2
 	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [2] TESTS PASSED!$(C_RESET)\n"
 
 test-gen2-phase2-proof:
-	@bash ./test_phase2_gen2_proof.sh
+	@bash $(TEST_DIR)/test_phase2_gen2_proof.sh
 
-test-gen2-phase3: test_phase3_gen2.c $(TARGET_A)
+test-gen2-phase3: $(TEST_DIR)/test_phase3_gen2.c $(TARGET_A)
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [3] (utility_expr) test suite...$(C_RESET)\n"
-	@$(CC) $(CFLAGS) test_phase3_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase3_gen2
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_phase3_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase3_gen2
 	@$(BIN_DIR)/test_phase3_gen2
 	@rm -f $(BIN_DIR)/test_phase3_gen2
 	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [3] TESTS PASSED!$(C_RESET)\n"
 
 test-gen2-phase3-proof:
-	@bash ./test_phase3_gen2_proof.sh
+	@bash $(TEST_DIR)/test_phase3_gen2_proof.sh
 
-test-gen2-phase4a: test_phase4a_gen2.c $(TARGET_A)
+test-gen2-phase4a: $(TEST_DIR)/test_phase4a_gen2.c $(TARGET_A)
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [4a] (utility_regex) test suite...$(C_RESET)\n"
-	@$(CC) $(CFLAGS) test_phase4a_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase4a_gen2
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_phase4a_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase4a_gen2
 	@$(BIN_DIR)/test_phase4a_gen2
 	@rm -f $(BIN_DIR)/test_phase4a_gen2
 	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [4a] TESTS PASSED!$(C_RESET)\n"
 
 test-gen2-phase4a-proof:
-	@bash ./test_phase4a_gen2_proof.sh
+	@bash $(TEST_DIR)/test_phase4a_gen2_proof.sh
 
-test-gen2-phase4b: test_phase4b_gen2.c $(TARGET_A)
+test-gen2-phase4b: $(TEST_DIR)/test_phase4b_gen2.c $(TARGET_A)
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Gen 2 Phase [4b] (utility_diff) test suite...$(C_RESET)\n"
-	@$(CC) $(CFLAGS) test_phase4b_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase4b_gen2
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_phase4b_gen2.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_phase4b_gen2
 	@$(BIN_DIR)/test_phase4b_gen2
 	@rm -f $(BIN_DIR)/test_phase4b_gen2
 	@printf "$(C_GREEN)$(C_BOLD)ALL GEN 2 PHASE [4b] TESTS PASSED!$(C_RESET)\n"
 
 test-gen2-phase4b-proof:
-	@bash ./test_phase4b_gen2_proof.sh
+	@bash $(TEST_DIR)/test_phase4b_gen2_proof.sh
 
-test-tls13-hybrid: test_tls13_hybrid.c
+test-tls13-hybrid: $(TEST_DIR)/test_tls13_hybrid.c
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Hybrid PQC TLS 1.3 (FIPS 202/203 + RFC 10024) test suite...$(C_RESET)\n"
 	@$(MAKE) --no-print-directory -f $(firstword $(MAKEFILE_LIST)) TLS_HYBRID=1 $(TARGET_A)
-	@$(CC) $(CFLAGS) test_tls13_hybrid.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_tls13_hybrid
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_tls13_hybrid.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_tls13_hybrid
 	@$(BIN_DIR)/test_tls13_hybrid
 	@rm -f $(BIN_DIR)/test_tls13_hybrid
 	@printf "$(C_GREEN)$(C_BOLD)ALL HYBRID PQC TLS 1.3 TESTS PASSED!$(C_RESET)\n"
 
-test-rpm-v6: test_rpm_v6.c
+test-rpm-v6: $(TEST_DIR)/test_rpm_v6.c
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running RPM v6 Hardening test suite...$(C_RESET)\n"
 	@$(MAKE) --no-print-directory -f $(firstword $(MAKEFILE_LIST)) TLS_HYBRID=1 $(TARGET_A)
-	@$(CC) $(CFLAGS) test_rpm_v6.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_rpm_v6
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_rpm_v6.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_rpm_v6
 	@$(BIN_DIR)/test_rpm_v6
 	@rm -f $(BIN_DIR)/test_rpm_v6
 	@printf "$(C_GREEN)$(C_BOLD)ALL RPM V6 HARDENING TESTS PASSED!$(C_RESET)\n"
 
 test-hybrid-suite:
-	@bash ./test_hybrid_rpm_suite.sh
+	@bash $(TEST_DIR)/test_hybrid_rpm_suite.sh
 
-test-layer0-security: test_layer0_security.c
+test-layer0-security: $(TEST_DIR)/test_layer0_security.c
 	@mkdir -p $(BIN_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Layer 0 Security adversarial suite...$(C_RESET)\n"
 	@$(MAKE) --no-print-directory -f $(firstword $(MAKEFILE_LIST)) TLS_HYBRID=1 $(TARGET_A)
-	@$(CC) $(CFLAGS) test_layer0_security.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_layer0_security
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_layer0_security.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_layer0_security
 	@$(BIN_DIR)/test_layer0_security
 	@rm -f $(BIN_DIR)/test_layer0_security
 	@printf "$(C_GREEN)$(C_BOLD)ALL LAYER 0 SECURITY TESTS PASSED!$(C_RESET)\n"
 
 test-security-audit:
-	@bash ./test_layer0_security_audit.sh
+	@bash $(TEST_DIR)/test_layer0_security_audit.sh
 
 test-pkg-batch-proof:
-	@bash ./test_pkg_batch_proof.sh
+	@bash $(TEST_DIR)/test_pkg_batch_proof.sh
+
+test-resolver: $(TEST_DIR)/test_utility_resolver.c $(TARGET_A)
+	@mkdir -p $(BIN_DIR)
+	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Layer 0 Minimal-Rescue Resolver test suite...$(C_RESET)\n"
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_utility_resolver.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_utility_resolver
+	@$(BIN_DIR)/test_utility_resolver
+	@rm -f $(BIN_DIR)/test_utility_resolver
+	@printf "$(C_GREEN)$(C_BOLD)ALL LAYER 0 RESOLVER TESTS PASSED!$(C_RESET)\n"
+
+test-resolver-proof:
+	@bash $(TEST_DIR)/test_utility_resolver_proof.sh
+
+test-layer0-lockdown: $(TEST_DIR)/test_layer0_lockdown.c $(TARGET_A)
+	@mkdir -p $(BIN_DIR)
+	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Layer 0 Lockdown CLI suite (diff/patch/grep/expr)...$(C_RESET)\n"
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_layer0_lockdown.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_layer0_lockdown
+	@$(BIN_DIR)/test_layer0_lockdown
+	@rm -f $(BIN_DIR)/test_layer0_lockdown
+	@printf "$(C_GREEN)$(C_BOLD)ALL LAYER 0 LOCKDOWN CLI TESTS PASSED!$(C_RESET)\n"
+
+test-layer0-lockdown-proof:
+	@bash $(TEST_DIR)/test_layer0_lockdown_proof.sh
+
+test-psychic: $(TEST_DIR)/test_utility_psychic.c $(TARGET_A)
+	@mkdir -p $(BIN_DIR)
+	@printf "$(C_CYAN)$(C_BOLD)==> Building & running Layer 0 utility_psychic (doctor) test suite...$(C_RESET)\n"
+	@$(CC) $(CFLAGS) $(TEST_DIR)/test_utility_psychic.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_utility_psychic
+	@$(BIN_DIR)/test_utility_psychic
+	@rm -f $(BIN_DIR)/test_utility_psychic
+	@printf "$(C_GREEN)$(C_BOLD)ALL LAYER 0 PSYCHIC (DOCTOR) TESTS PASSED!$(C_RESET)\n"
+
+test-psychic-proof:
+	@bash $(TEST_DIR)/test_utility_psychic_proof.sh
 
 test-zstd-real: $(TARGET_BIN)
 	@printf "$(C_CYAN)$(C_BOLD)==> Cross-testing clean-room ZSTD decoder against host zstd (-1, -3, -19)...$(C_RESET)\n"
@@ -245,7 +298,7 @@ test-zstd-real: $(TARGET_BIN)
 clean:
 	@printf "$(C_YELLOW)==> [Arch-Utils] Cleaning object files and stray root binaries...$(C_RESET)\n"
 	@rm -f *.o *.l0.o *.l0pic.o *.pic.o *.d *.gcda *.gcno \
-	       arch-utils test_layer0 test_phase1_gen2 test_phase2_gen2 test_phase3_gen2 test_phase4a_gen2 test_phase4b_gen2 test_tls13_hybrid libarchutils.a libarchutils.so *.exe
+	       arch-utils test_layer0 test_phase1_gen2 test_phase2_gen2 test_phase3_gen2 test_phase4a_gen2 test_phase4b_gen2 test_utility_resolver test_layer0_lockdown test_utility_psychic test_tls13_hybrid test_rpm_v6 test_layer0_security test_pkg_vercmp_ux libarchutils.a libarchutils.so *.exe
 
 clean-all: clean
 	@printf "$(C_RED)==> [Arch-Utils] Deep cleaning $(INSTALL_DIR)/ and legacy staging dirs...$(C_RESET)\n"

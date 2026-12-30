@@ -8,7 +8,8 @@
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$SCRIPT_DIR"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT_DIR"
 
 WORK_DIR="/tmp/arch_utils_batch_proof_$$"
 ALT_ROOT="$WORK_DIR/alt_root"
@@ -49,7 +50,7 @@ if make -f Makefile.arch-utils clean >/dev/null 2>&1 && \
    make -f Makefile.arch-utils TLS_HYBRID=1 static binary >"$BUILD_LOG" 2>&1 && \
    gcc -std=c89 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef -O2 \
        -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -I. \
-       test_pkg_vercmp_ux.c _install/lib/libarchutils.a -o "$WORK_DIR/test_pkg_vercmp_ux" >>"$BUILD_LOG" 2>&1; then
+       "$SCRIPT_DIR/test_pkg_vercmp_ux.c" _install/lib/libarchutils.a -o "$WORK_DIR/test_pkg_vercmp_ux" >>"$BUILD_LOG" 2>&1; then
     WARN_CNT=$(grep -ci 'warning:' "$BUILD_LOG" || true)
     if [ "$WARN_CNT" -eq 0 ]; then
         emit "[BUILD]   arch-utils (C89 strict, TLS_HYBRID=1)      : PASS (0 warnings)"
