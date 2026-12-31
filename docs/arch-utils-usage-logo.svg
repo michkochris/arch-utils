@@ -1,111 +1,115 @@
 <svg width="100%" viewBox="0 0 900 752" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="arch-utils CLI Usage and Commands">
   <defs>
     <linearGradient id="auu-bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#04151f" />
-      <stop offset="55%" stop-color="#072636" />
-      <stop offset="100%" stop-color="#0c384a" />
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="50%" stop-color="#f0f9ff" />
+      <stop offset="100%" stop-color="#e0f7fa" />
     </linearGradient>
     <linearGradient id="auu-border" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#164e63" />
-      <stop offset="35%" stop-color="#22d3ee" />
-      <stop offset="65%" stop-color="#f8fafc" />
-      <stop offset="100%" stop-color="#164e63" />
+      <stop offset="0%" stop-color="#cbd5e1" />
+      <stop offset="35%" stop-color="#38bdf8" />
+      <stop offset="65%" stop-color="#d4af37" />
+      <stop offset="100%" stop-color="#cbd5e1" />
     </linearGradient>
-    <linearGradient id="auu-rule" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#22d3ee" />
-      <stop offset="45%" stop-color="#f8fafc" />
-      <stop offset="100%" stop-color="#164e63" stop-opacity="0.3" />
+    <linearGradient id="auu-header" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="55%" stop-color="#e0f2fe" />
+      <stop offset="100%" stop-color="#ecfeff" />
+    </linearGradient>
+    <linearGradient id="auu-gold-bar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06b6d4" />
+      <stop offset="50%" stop-color="#d4af37" />
+      <stop offset="100%" stop-color="#94a3b8" />
     </linearGradient>
   </defs>
 
   <rect x="1.5" y="1.5" width="897" height="749" rx="10" fill="url(#auu-bg)" stroke="url(#auu-border)" stroke-width="2" />
 
-  <path d="M 11.5 2.5 H 888.5 Q 897.5 2.5 897.5 11.5 V 38 H 2.5 V 11.5 Q 2.5 2.5 11.5 2.5 Z" fill="#031018" fill-opacity="0.82" />
-  <line x1="2.5" y1="38" x2="897.5" y2="38" stroke="#22d3ee" stroke-opacity="0.28" stroke-width="1" />
+  <path d="M 11.5 2.5 H 888.5 Q 897.5 2.5 897.5 11.5 V 38 H 2.5 V 11.5 Q 2.5 2.5 11.5 2.5 Z" fill="url(#auu-header)" />
+  <line x1="2.5" y1="38" x2="897.5" y2="38" stroke="#bae6fd" stroke-width="1" />
 
-  <circle cx="24" cy="20" r="4.5" fill="#0e7490" />
-  <circle cx="42" cy="20" r="4.5" fill="#22d3ee" />
-  <circle cx="60" cy="20" r="4.5" fill="#f8fafc" />
-  <text x="82" y="24" fill="#94c5d6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="13">$ arch-utils --help</text>
-  <text x="874" y="24" text-anchor="end" fill="#67e8f9" fill-opacity="0.78" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="bold" letter-spacing="1">LAYER 0 · PURE ANSI C89</text>
+  <circle cx="24" cy="20" r="4.5" fill="#94a3b8" />
+  <circle cx="42" cy="20" r="4.5" fill="#0284c7" />
+  <circle cx="60" cy="20" r="4.5" fill="#d4af37" />
+  <text x="82" y="24" fill="#475569" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="13">$ arch-utils --help</text>
+  <text x="874" y="24" text-anchor="end" fill="#0369a1" fill-opacity="0.78" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="bold" letter-spacing="1">LAYER 0 · PURE ANSI C89</text>
 
-  <g transform="translate(700, 212) scale(5.4)" opacity="0.09">
-    <path d="M16 3L27 8.5V17.2C27 23.2 22.3 27.6 16 29.3C9.7 27.6 5 23.2 5 17.2V8.5L16 3Z" fill="none" stroke="#67e8f9" stroke-width="1.35" stroke-linejoin="round" />
-    <path d="M16 8.2L21.5 22H18.8L17.6 18.8H14.4L13.2 22H10.5L16 8.2Z" fill="#22d3ee" fill-opacity="0.45" stroke="#ecfeff" stroke-width="0.9" stroke-linejoin="round" />
-    <line x1="13.4" y1="16.5" x2="18.6" y2="16.5" stroke="#f8fafc" stroke-width="1.5" stroke-linecap="round" />
-    <circle cx="16" cy="6.6" r="1.1" fill="#f8fafc" />
+  <g transform="translate(705, 212) scale(5.5)" opacity="0.11">
+    <polygon points="10.8,14 21.2,14 26.5,25 5.5,25" fill="#06b6d4" stroke="#0891b2" stroke-width="1.2" stroke-linejoin="round" />
+    <line x1="19.5" y1="14" x2="21.5" y2="25" stroke="#0369a1" stroke-width="1.1" stroke-linecap="round" />
+    <polygon points="16,5.5 21.2,14 10.8,14" fill="#ffffff" stroke="#0891b2" stroke-width="1.2" stroke-linejoin="round" />
   </g>
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="15.5" font-weight="bold">
-    <text x="36" y="68" xml:space="preserve"><tspan fill="#ffffff">   /\</tspan></text>
-    <text x="36" y="87" xml:space="preserve"><tspan fill="#ffffff">  /__\</tspan><tspan fill="#22d3ee">     _   _  _ |_        _|_ . |  _</tspan></text>
-    <text x="36" y="106" xml:space="preserve"><tspan fill="#22d3ee"> /   |\   (_| |  (_ | | - |_|  |_ | | _&gt;</tspan></text>
-    <text x="36" y="125" xml:space="preserve"><tspan fill="#22d3ee">/____|_\</tspan></text>
+    <text x="36" y="68" xml:space="preserve"><tspan fill="#64748b">   /\</tspan></text>
+    <text x="36" y="87" xml:space="preserve"><tspan fill="#64748b">  /__\</tspan><tspan fill="#0891b2">     _   _  _ |_        _|_ . |  _</tspan></text>
+    <text x="36" y="106" xml:space="preserve"><tspan fill="#0891b2"> /   |\   (_| |  (_ | | - |_|  |_ | | _&gt;</tspan></text>
+    <text x="36" y="125" xml:space="preserve"><tspan fill="#0891b2">/____|_\</tspan></text>
   </g>
 
   <text x="36" y="152" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14.5">
-    <tspan fill="#22d3ee">[ </tspan><tspan fill="#ffffff" font-weight="bold">arch-utils</tspan><tspan fill="#22d3ee"> | </tspan><tspan fill="#ffffff">Layer 0</tspan><tspan fill="#22d3ee"> | </tspan><tspan fill="#ffffff">pure ANSI C89</tspan><tspan fill="#22d3ee"> | </tspan><tspan fill="#ffffff">GPLv3</tspan><tspan fill="#22d3ee"> ]</tspan>
+    <tspan fill="#0891b2">[ </tspan><tspan fill="#0f172a" font-weight="bold">arch-utils</tspan><tspan fill="#0891b2"> | </tspan><tspan fill="#0f172a" font-weight="bold">Layer 0</tspan><tspan fill="#0891b2"> | </tspan><tspan fill="#0f172a">pure ANSI C89</tspan><tspan fill="#0891b2"> | </tspan><tspan fill="#0f172a">GPLv3</tspan><tspan fill="#0891b2"> ]</tspan>
   </text>
 
-  <line x1="36" y1="168" x2="864" y2="168" stroke="url(#auu-rule)" stroke-width="1.5" />
+  <line x1="36" y1="168" x2="864" y2="168" stroke="url(#auu-gold-bar)" stroke-width="2" />
 
   <text x="36" y="198" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="15">
-    <tspan fill="#ffffff" font-weight="bold">Usage:</tspan><tspan fill="#22d3ee" font-weight="bold"> arch-utils</tspan><tspan fill="#f8fafc"> [global-opts] &lt;command&gt; [args...]</tspan>
+    <tspan fill="#0f172a" font-weight="bold">Usage:</tspan><tspan fill="#0891b2" font-weight="bold"> arch-utils</tspan><tspan fill="#0f172a"> [global-opts] &lt;command&gt; [args...]</tspan>
   </text>
 
-  <text x="36" y="232" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">Global Options:</text>
+  <text x="36" y="232" fill="#0369a1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">Global Options:</text>
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="13.5">
-    <text x="52" y="256"><tspan fill="#22d3ee" font-weight="bold">--root=&lt;dir&gt;</tspan><tspan fill="#f8fafc">, </tspan><tspan fill="#22d3ee" font-weight="bold">--sysroot=&lt;dir&gt;</tspan></text>
-    <text x="330" y="256" fill="#f8fafc">target install root / rescue sysroot</text>
+    <text x="52" y="256"><tspan fill="#0891b2" font-weight="bold">--root=&lt;dir&gt;</tspan><tspan fill="#64748b">, </tspan><tspan fill="#0891b2" font-weight="bold">--sysroot=&lt;dir&gt;</tspan></text>
+    <text x="330" y="256" fill="#0f172a">target install root / rescue sysroot</text>
 
-    <text x="52" y="278" fill="#22d3ee" font-weight="bold">--config=&lt;path&gt;</text>
-    <text x="330" y="278" fill="#f8fafc">custom arch-utils-config file</text>
+    <text x="52" y="278" fill="#0891b2" font-weight="bold">--config=&lt;path&gt;</text>
+    <text x="330" y="278" fill="#0f172a">custom arch-utils-config file</text>
 
-    <text x="52" y="300" fill="#22d3ee" font-weight="bold">--target=&lt;arch&gt;[:&lt;triplet&gt;]</text>
-    <text x="330" y="300" fill="#f8fafc">cross-arch target (e.g. arm64)</text>
+    <text x="52" y="300" fill="#0891b2" font-weight="bold">--target=&lt;arch&gt;[:&lt;triplet&gt;]</text>
+    <text x="330" y="300" fill="#0f172a">cross-arch target (e.g. arm64)</text>
 
-    <text x="52" y="322" fill="#22d3ee" font-weight="bold">--allow-live-root</text>
-    <text x="330" y="322" fill="#f8fafc">permit writes to live '/'</text>
+    <text x="52" y="322" fill="#0891b2" font-weight="bold">--allow-live-root</text>
+    <text x="330" y="322" fill="#0f172a">permit writes to live '/'</text>
 
-    <text x="52" y="344" fill="#22d3ee" font-weight="bold">-v, --version</text>
-    <text x="330" y="344" fill="#f8fafc">print version</text>
+    <text x="52" y="344" fill="#0891b2" font-weight="bold">-v, --version</text>
+    <text x="330" y="344" fill="#0f172a">print version</text>
 
-    <text x="52" y="366" fill="#22d3ee" font-weight="bold">-h, --help</text>
-    <text x="330" y="366" fill="#f8fafc">print this help</text>
+    <text x="52" y="366" fill="#0891b2" font-weight="bold">-h, --help</text>
+    <text x="330" y="366" fill="#0f172a">print this help</text>
   </g>
 
   <text x="36" y="402" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">
-    <tspan fill="#60a5fa">Tri-Distro Package Recovery </tspan><tspan fill="#f8fafc">(</tspan><tspan fill="#22d3ee">deb-pkg</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee">rpm-pkg</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee">arch-pkg</tspan><tspan fill="#f8fafc">):</tspan>
+    <tspan fill="#0369a1">Tri-Distro Package Recovery </tspan><tspan fill="#64748b">(</tspan><tspan fill="#0891b2">deb-pkg</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2">rpm-pkg</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2">arch-pkg</tspan><tspan fill="#64748b">):</tspan>
   </text>
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="13.5">
-    <text x="52" y="426" fill="#22d3ee" font-weight="bold" xml:space="preserve">--update  --sync  --install  --upgrade  --uninstall  --extract</text>
-    <text x="52" y="448" xml:space="preserve"><tspan fill="#22d3ee" font-weight="bold">resolve-tree  psychic-doctor  --status</tspan><tspan fill="#f8fafc">   (run `&lt;pkg-cmd&gt; --help` for full options)</tspan></text>
+    <text x="52" y="426" fill="#0891b2" font-weight="bold" xml:space="preserve">--update  --sync  --install  --upgrade  --uninstall  --extract</text>
+    <text x="52" y="448" xml:space="preserve"><tspan fill="#0891b2" font-weight="bold">resolve-tree  psychic-doctor  --status</tspan><tspan fill="#475569">   (run `&lt;pkg-cmd&gt; --help` for full options)</tspan></text>
   </g>
 
-  <text x="36" y="484" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">System Rescue &amp; Diagnostics:</text>
+  <text x="36" y="484" fill="#0369a1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">System Rescue &amp; Diagnostics:</text>
   <text x="52" y="508" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="13.5" xml:space="preserve">
-    <tspan fill="#22d3ee" font-weight="bold">psychic-doctor</tspan><tspan fill="#f8fafc">  audit/repair usr-merge, ld.so, ELF, &amp; package DBs (alias: doctor)</tspan>
+    <tspan fill="#0891b2" font-weight="bold">psychic-doctor</tspan><tspan fill="#0f172a">  audit/repair usr-merge, ld.so, ELF, &amp; package DBs </tspan><tspan fill="#64748b">(alias: doctor)</tspan>
   </text>
 
-  <text x="36" y="544" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">Archives &amp; Compression:</text>
+  <text x="36" y="544" fill="#0369a1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">Archives &amp; Compression:</text>
   <text x="52" y="568" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="13.5">
-    <tspan fill="#22d3ee" font-weight="bold">ar</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">tar</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">gzip</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">xz</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">zstd</tspan>
+    <tspan fill="#0891b2" font-weight="bold">ar</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">tar</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">gzip</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">xz</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">zstd</tspan>
   </text>
 
-  <text x="36" y="604" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">Coreutils, Text &amp; Build Tools:</text>
+  <text x="36" y="604" fill="#0369a1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">Coreutils, Text &amp; Build Tools:</text>
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="13.5">
     <text x="52" y="628">
-      <tspan fill="#22d3ee" font-weight="bold">mkdir</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">rm</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">cp</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">ln</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">chmod</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">chown</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">touch</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">readlink</tspan>
+      <tspan fill="#0891b2" font-weight="bold">mkdir</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">rm</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">cp</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">ln</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">chmod</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">chown</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">touch</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">readlink</tspan>
     </text>
     <text x="52" y="650">
-      <tspan fill="#22d3ee" font-weight="bold">md5sum</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">sha256sum</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">diff</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">patch</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">grep</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">egrep</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">fgrep</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">expr</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">m4</tspan>
+      <tspan fill="#0891b2" font-weight="bold">md5sum</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">sha256sum</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">diff</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">patch</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">grep</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">egrep</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">fgrep</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">expr</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">m4</tspan>
     </text>
   </g>
 
-  <text x="36" y="686" fill="#60a5fa" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">CCC Lexer/Parser Frontends:</text>
+  <text x="36" y="686" fill="#0369a1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14" font-weight="bold">CCC Lexer/Parser Frontends:</text>
   <text x="52" y="710" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="13.5">
-    <tspan fill="#22d3ee" font-weight="bold">ccc_c</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">ccc_cc</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">ccc_java</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">ccc_fortran</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">ccc_go</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">ccc_rust</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">ccc_zig</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">ccc_ada</tspan><tspan fill="#f8fafc"> | </tspan><tspan fill="#22d3ee" font-weight="bold">ccc_cobol</tspan>
+    <tspan fill="#0891b2" font-weight="bold">ccc_c</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">ccc_cc</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">ccc_java</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">ccc_fortran</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">ccc_go</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">ccc_rust</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">ccc_zig</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">ccc_ada</tspan><tspan fill="#94a3b8"> | </tspan><tspan fill="#0891b2" font-weight="bold">ccc_cobol</tspan>
   </text>
 
-  <line x1="20" y1="734" x2="880" y2="734" stroke="#22d3ee" stroke-opacity="0.22" stroke-width="1" />
+  <line x1="20" y1="734" x2="880" y2="734" stroke="#cbd5e1" stroke-opacity="0.6" stroke-width="1" />
 </svg>
