@@ -19,10 +19,15 @@
 #include "utility_tri_pkg.h"
 #include "utility_resolver.h"
 #include "utility_psychic.h"
-#include "utility_net.h"
+#include "utility_network.h"
 #include "utility_tls13.h"
-#include "ccc_frontend.h"
-#include "omni_m4.h"
+#include "compiler_frontend.h"
+#include "omnivault_m4.h"
+#ifdef ARCH_UTILS_EMBED_PERLZ
+#include "perlz_api_abi.h"
+
+extern int perlz_main(int argc, char **argv);
+#endif
 
 static const char *base_name(const char *path) {
     const char *slash;
@@ -196,14 +201,21 @@ static void au_print_help(FILE *out) {
     fprintf(out, "  %smkdir%s | %srm%s | %scp%s | %sln%s | %schmod%s | %schown%s | %stouch%s | %sreadlink%s\n",
             c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst,
             c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst);
+#ifdef ARCH_UTILS_EMBED_PERLZ
+    fprintf(out, "  %smd5sum%s | %ssha256sum%s | %sdiff%s | %spatch%s | %sgrep%s | %segrep%s | %sfgrep%s | %sexpr%s | %sm4%s | %sperlz%s\n\n",
+            c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst,
+            c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst,
+            c_hi, c_rst, c_hi, c_rst);
+#else
     fprintf(out, "  %smd5sum%s | %ssha256sum%s | %sdiff%s | %spatch%s | %sgrep%s | %segrep%s | %sfgrep%s | %sexpr%s | %sm4%s\n\n",
             c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst,
             c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst);
+#endif
 
     fprintf(out, "%sCCC Lexer/Parser Frontends:%s\n", c_blu, c_rst);
-    fprintf(out, "  %sccc_c%s | %sccc_cc%s | %sccc_java%s | %sccc_fortran%s | %sccc_go%s | %sccc_rust%s | %sccc_zig%s | %sccc_ada%s | %sccc_cobol%s\n",
+    fprintf(out, "  %sccc_c%s | %sccc_cc%s | %sccc_java%s | %sccc_fortran%s | %sccc_go%s | %sccc_rust%s | %sccc_zig%s | %sccc_ada%s | %sccc_cobol%s | %sccc_xs%s\n",
             c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst,
-            c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst);
+            c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst, c_hi, c_rst);
 }
 
 static void print_tri_pkg_usage(const char *distro_label) {
@@ -931,7 +943,7 @@ static int run_tri_pkg_cli(
     return 1;
 }
 
-int main(int argc, char **argv) {
+int arch_utils_main(int argc, char **argv) {
     utility_nullmatter_ctx_t ctx;
     const char *prog;
     const char *pre_config = NULL;
@@ -956,6 +968,11 @@ int main(int argc, char **argv) {
     if (strcmp(prog, "m4") == 0) {
         return omni_m4_main(argc, argv);
     }
+#ifdef ARCH_UTILS_EMBED_PERLZ
+    if (strcmp(prog, "perlz") == 0) {
+        return perlz_main(argc, argv);
+    }
+#endif
     if (is_psychic_doctor_cmd(prog)) {
         return utility_psychic_cmd_doctor(UTILITY_PSYCHIC_DISTRO_AUTO, NULL, 0, argc - 1, argv + 1);
     }
@@ -1052,6 +1069,12 @@ int main(int argc, char **argv) {
         return omni_m4_main(argc - arg_idx, argv + arg_idx);
     }
 
+#ifdef ARCH_UTILS_EMBED_PERLZ
+    if (strcmp(argv[arg_idx], "perlz") == 0) {
+        return perlz_main(argc - arg_idx, argv + arg_idx);
+    }
+#endif
+
     if (is_psychic_doctor_cmd(argv[arg_idx])) {
         return utility_psychic_cmd_doctor(
             UTILITY_PSYCHIC_DISTRO_AUTO,
@@ -1078,3 +1101,9 @@ int main(int argc, char **argv) {
 
     return utility_nullmatter_dispatch(&ctx, argv[arg_idx], argc - arg_idx, argv + arg_idx);
 }
+
+#ifndef OMNIVAULT_EMBED_ARCH_UTILS
+int main(int argc, char **argv) {
+    return arch_utils_main(argc, argv);
+}
+#endif

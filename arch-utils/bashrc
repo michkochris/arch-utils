@@ -1,0 +1,22 @@
+# ==============================================================================
+# arch-utils — Shell PATH & Binary Autocomplete Helper
+# ==============================================================================
+# Usage (current shell):   source ./bashrc
+# Usage (permanent):       echo "source $(pwd)/bashrc" >> ~/.bashrc
+# ==============================================================================
+
+_arch_utils_repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+_arch_utils_bin_dir="${_arch_utils_repo_dir}/_install/bin"
+
+if [ -d "${_arch_utils_bin_dir}" ]; then
+    case ":${PATH}:" in
+        *":${_arch_utils_bin_dir}:"*) ;;
+        *) export PATH="${_arch_utils_bin_dir}:${PATH}" ;;
+    esac
+fi
+
+if command -v arch-utils >/dev/null 2>&1; then
+    eval "$(arch-utils --completion-script 2>/dev/null)"
+fi
+
+unset _arch_utils_repo_dir _arch_utils_bin_dir

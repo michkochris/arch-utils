@@ -37,7 +37,7 @@ mkdir -p "$TMP_OUT"
 trap 'rm -rf "$TMP_OUT"' EXIT
 
 run_c() {
-    echo "[ccc_c] ANSI C89 eval, massive_test.{h,c}, and ccc_frontend.c self-parse"
+    echo "[ccc_c] ANSI C89 eval, massive_test.{h,c}, and compiler_frontend.c self-parse"
     "$BIN" ccc_c --eval '(1UL << 16) + 42U * 3U' > "$TMP_OUT/eval1.out"
     check_grep "ccc_c --eval shift/mul/add == 65662" "=> 65662 \(0x1007e\)" "$TMP_OUT/eval1.out"
     "$BIN" ccc_c --eval '(0xFFU & 0x0FU) == 15U' > "$TMP_OUT/eval2.out"
@@ -57,9 +57,9 @@ run_c() {
     check_grep "massive_test.c FUNC_DEF ccc_mt_checksum (params=2)" "FUNC_DEF[[:space:]]+ccc_mt_checksum \(params=2\)" "$TMP_OUT/c_parse.out"
     check_grep "massive_test.c zero parse errors" "errors=0" "$TMP_OUT/c_parse.out"
 
-    "$BIN" ccc_c --parse --stats "$ROOT_DIR/ccc_frontend.c" > "$TMP_OUT/self_parse.out"
-    check_grep "ccc_frontend.c self-parse finds ccc_cmd_main" "FUNC_DEF[[:space:]]+ccc_cmd_main \(params=3\)" "$TMP_OUT/self_parse.out"
-    check_grep "ccc_frontend.c self-parse zero errors" "errors=0" "$TMP_OUT/self_parse.out"
+    "$BIN" ccc_c --parse --stats "$ROOT_DIR/compiler_frontend.c" > "$TMP_OUT/self_parse.out"
+    check_grep "compiler_frontend.c self-parse finds ccc_cmd_main" "FUNC_DEF[[:space:]]+ccc_cmd_main \(params=3\)" "$TMP_OUT/self_parse.out"
+    check_grep "compiler_frontend.c self-parse zero errors" "errors=0" "$TMP_OUT/self_parse.out"
 }
 
 run_cc() {
@@ -150,12 +150,63 @@ run_cobol() {
     check_grep "massive_test.cob zero parse errors" "errors=0" "$TMP_OUT/cob_parse.out"
 }
 
+run_xs() {
+    echo "[ccc_xs] Clean-room perlz Tier 3 XS on massive_test.xs + negative fail-closed guards"
+    "$BIN" ccc_xs --lex "$SCRIPT_DIR/massive_test.xs" > "$TMP_OUT/xs_lex.out"
+    check_grep "massive_test.xs --lex produces tokens" "tokens=[0-9]+" "$TMP_OUT/xs_lex.out"
+
+    "$BIN" ccc_xs --parse "$SCRIPT_DIR/massive_test.xs" > "$TMP_OUT/xs_parse.out"
+    check_grep "massive_test.xs PREFIX-stripped Math::Fast::add" "XSUB[[:space:]]+Math::Fast::add -> utility_i64_t \(params=2\)" "$TMP_OUT/xs_parse.out"
+    check_grep "massive_test.xs Math::Fast::str_bytes" "XSUB[[:space:]]+Math::Fast::str_bytes -> utility_i64_t \(params=1\)" "$TMP_OUT/xs_parse.out"
+    check_grep "massive_test.xs Math::Fast::noop void" "XSUB[[:space:]]+Math::Fast::noop -> void \(params=0\)" "$TMP_OUT/xs_parse.out"
+    check_grep "massive_test.xs ambiguous version_tag marked qualified-only" "Math::Extra::version_tag.*qualified-only" "$TMP_OUT/xs_parse.out"
+    check_grep "massive_test.xs zero parse errors" "errors=0" "$TMP_OUT/xs_parse.out"
+
+    "$BIN" ccc_xs --emit-c "$SCRIPT_DIR/massive_test.xs" -o "$TMP_OUT/xs_gen.c"
+    check_grep "xs_gen.c emits perlz_api_abi.h include" '#include "perlz_api_abi\.h"' "$TMP_OUT/xs_gen.c"
+    check_grep "xs_gen.c sanitizes :: in pz_xs_Math_Fast_add" "pz_xs_Math_Fast_add\(" "$TMP_OUT/xs_gen.c"
+    check_grep "xs_gen.c NULL-guards const char* return" "RETVAL != NULL" "$TMP_OUT/xs_gen.c"
+    check_grep "xs_gen.c emits perlz_xs_register_Math_Fast" "perlz_xs_register_Math_Fast\(" "$TMP_OUT/xs_gen.c"
+
+    # Negative test 1: duplicate XSUB in same PACKAGE after PREFIX stripping
+    cat << 'EOF' > "$TMP_OUT/bad_dup.xs"
+MODULE = Bad::Dup  PACKAGE = Bad::Dup  PREFIX = bd_
+int64_t
+bd_add(int64_t a)
+int64_t
+add(int64_t a)
+EOF
+    if "$BIN" ccc_xs --parse "$TMP_OUT/bad_dup.xs" > "$TMP_OUT/bad_dup.out" 2>&1; then
+        printf "  [FAIL] duplicate XSUB after PREFIX strip should have failed\n" >&2
+        FAIL=$((FAIL + 1))
+    else
+        check_grep "duplicate XSUB after PREFIX strip fails closed" "duplicate XSUB name" "$TMP_OUT/bad_dup.out"
+    fi
+
+    # Negative test 2: legacy Perl 5 XS (perl.h / SV* / dTHX / ST(0))
+    cat << 'EOF' > "$TMP_OUT/bad_p5.xs"
+#include "perl.h"
+static void legacy(void) { dTHX; SV *x = ST(0); (void)x; }
+MODULE = Bad::P5  PACKAGE = Bad::P5
+void
+noop(void)
+EOF
+    if "$BIN" ccc_xs --parse "$TMP_OUT/bad_p5.xs" > "$TMP_OUT/bad_p5.out" 2>&1; then
+        printf "  [FAIL] legacy Perl 5 XS should have failed\n" >&2
+        FAIL=$((FAIL + 1))
+    else
+        check_grep "legacy perl.h rejected with migration hint" "legacy Perl 5 XS header rejected" "$TMP_OUT/bad_p5.out"
+        check_grep "legacy ST(0) rejected" "ST\(n\) rejected" "$TMP_OUT/bad_p5.out"
+        check_grep "legacy SV/dTHX rejected" "Pitfall #9" "$TMP_OUT/bad_p5.out"
+    fi
+}
+
 echo "========================================================================"
 echo " CCC VERIFICATION SUITE (target=$LANG_FILTER | driver=$BIN)"
 echo "========================================================================"
 
 case "$LANG_FILTER" in
-    all)     run_c; run_cc; run_java; run_fortran; run_go; run_rust; run_zig; run_ada; run_cobol ;;
+    all)     run_c; run_cc; run_java; run_fortran; run_go; run_rust; run_zig; run_ada; run_cobol; run_xs ;;
     c)       run_c ;;
     cc)      run_cc ;;
     java)    run_java ;;
@@ -165,6 +216,7 @@ case "$LANG_FILTER" in
     zig)     run_zig ;;
     ada)     run_ada ;;
     cobol)   run_cobol ;;
+    xs)      run_xs ;;
     *)       echo "ERROR: unknown CCC test language '$LANG_FILTER'" >&2; exit 2 ;;
 esac
 

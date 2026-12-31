@@ -1,5 +1,5 @@
 /******************************************************************************
-- Filename:    omni_m4.c
+- Filename:    omnivault_m4.c
 - Author:      <michkochris@gmail.com>
 - Date:        2026-12-30
 - Description: Clean-room POSIX m4 Macro Processor built on Layer 0 arch-utils
@@ -13,11 +13,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "omni_m4.h"
+#include "omnivault_m4.h"
 #include "utility_slice.h"
 #include "utility_arena.h"
 #include "utility_lexer.h"
-#include "utility_expr.h"
+#include "utility_expression.h"
 
 /* --- Hard Security & Static-musl Stack Safety Caps --- */
 #define M4_MAX_FRAME_DEPTH    128U

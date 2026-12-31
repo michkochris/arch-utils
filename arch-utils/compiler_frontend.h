@@ -1,5 +1,5 @@
 /******************************************************************************
-- Filename:    ccc_frontend.h
+- Filename:    compiler_frontend.h
 - Author:      <michkochris@gmail.com>
 - Date:        2026-12-30
 - Description: CCC (Clean C89 Compiler Collection) Layer 0 Multi-Language
@@ -37,7 +37,8 @@ typedef enum {
     CCC_LANG_RUST    = 5,
     CCC_LANG_ZIG     = 6,
     CCC_LANG_ADA     = 7,
-    CCC_LANG_COBOL   = 8
+    CCC_LANG_COBOL   = 8,
+    CCC_LANG_XS      = 9
 } ccc_lang_t;
 
 /* Return canonical subcommand name ("ccc_c", "ccc_java", "ccc_fortran", ...). */

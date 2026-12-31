@@ -1,5 +1,5 @@
 /******************************************************************************
-- Filename:    omni_m4.h
+- Filename:    omnivault_m4.h
 - Author:      <michkochris@gmail.com>
 - Date:        2026-12-30
 - Description: Clean-room POSIX m4 Macro Processor built on Layer 0 arch-utils

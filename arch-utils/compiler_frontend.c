@@ -1,5 +1,5 @@
 /******************************************************************************
-- Filename:    ccc_frontend.c
+- Filename:    compiler_frontend.c
 - Author:      <michkochris@gmail.com>
 - Date:        2026-12-30
 - Description: CCC (Clean C89 Compiler Collection) Layer 0 Multi-Language
@@ -23,11 +23,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ccc_frontend.h"
+#include "compiler_frontend.h"
+#include "compiler_ccc_xs.h"
 #include "utility_slice.h"
 #include "utility_arena.h"
 #include "utility_lexer.h"
-#include "utility_expr.h"
+#include "utility_expression.h"
 
 /* --- Hard Safety Caps --- */
 #define CCC_MAX_FILE_BYTES  ((size_t)(16U * 1024U * 1024U))
@@ -88,6 +89,7 @@ const char *ccc_lang_name(ccc_lang_t lang) {
         case CCC_LANG_ZIG:     return "ccc_zig";
         case CCC_LANG_ADA:     return "ccc_ada";
         case CCC_LANG_COBOL:   return "ccc_cobol";
+        case CCC_LANG_XS:      return "ccc_xs";
         case CCC_LANG_C89:
         default:               return "ccc_c";
     }
@@ -131,6 +133,10 @@ int ccc_parse_subcmd(const char *tok, ccc_lang_t *out_lang) {
     }
     if (strcmp(tok, "ccc_cobol") == 0) {
         *out_lang = CCC_LANG_COBOL;
+        return 1;
+    }
+    if (strcmp(tok, "ccc_xs") == 0) {
+        *out_lang = CCC_LANG_XS;
         return 1;
     }
     return 0;
@@ -1521,6 +1527,10 @@ int ccc_cmd_main(ccc_lang_t lang, int argc, char **argv) {
     const char *file_path = NULL;
     size_t lex_limit = 0U;
     int i;
+
+    if (lang == CCC_LANG_XS) {
+        return ccc_xs_cmd_main(argc, argv);
+    }
 
     for (i = 0; i < argc; i++) {
         const char *a = argv[i];
