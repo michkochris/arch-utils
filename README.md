@@ -1,10 +1,12 @@
-# <img src="./docs/arch-utils-icon.svg" width="32" height="32" align="absmiddle" alt="Arch-Utils" /> arch-utils — Layer 0 pure C89 cross-arch & language archetype
+# <img src="./docs/arch-utils-icon.svg" width="32" height="32" align="absmiddle" alt="Arch-Utils" /> arch-utils — Linux Rescue Archetype
 
 [![Libc: musl static](https://img.shields.io/badge/Libc-musl%20static-06b6d4?style=flat-square&labelColor=f1f5f9)](https://musl.libc.org/)
 [![Standard: ANSI C89 / C90](https://img.shields.io/badge/Standard-ANSI%20C89%20%2F%20C90-0284c7?style=flat-square&labelColor=f1f5f9)](https://en.wikipedia.org/wiki/ANSI_C)
 [![Language: Pure C](https://img.shields.io/badge/Language-Pure%20C-38bdf8?style=flat-square&labelColor=f1f5f9)](https://github.com/michkochris/arch-utils)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-94a3b8?style=flat-square&labelColor=f1f5f9)](#%EF%B8%8F-build--compilation-instructions-pure-c89-purity-contract)
 [![License: GPLv3 Platinum Shield](https://img.shields.io/badge/License-GPLv3%20Platinum%20Shield-d4af37?style=flat-square&labelColor=f1f5f9)](https://www.gnu.org/licenses/gpl-3.0)
+
+**arch-utils** is a zero-dependency, pure ANSI C89 **Layer 0** foundation built to do two jobs from one codebase: act as a single static `musl` rescue binary you can drop onto a broken or air-gapped Linux system, and serve as the foundational library (`libarchutils.a` / `libarchutils.so`) that higher-level systems software builds on. Standalone, it brings clean-room compression codecs, TLS 1.3 networking, minimal-closure tri-distro package recovery (DEB · RPM · Arch), ELF/usr-merge repair (`doctor`), and solo-rescue text and diff/patch applets into one self-contained executable. As a Layer 0 core, it exports those same audited codecs, protocols, and zero-I/O lexer, expression, regex, and diff engines cleanly to downstream package managers, shells, init systems, and compilers.
 
 [Origin & Identity](#-born-inside-runepkg--how-psychic--antimatter-forged-arch-utils) · [Cross-Arch Safety & Sanitation](#-level-1--cross-arch-prophecy-decontamination--white-hat-sanitation) · [Matter Core & Codecs](#%EF%B8%8F-level-2--zero-shellout-matter-core--clean-room-compression) · [PQC Network & Tri-Pkg](#-level-3--sovereign-network-stack-pqc-tls-13--tri-distro-engine) · [Gen 2 Lexer, Shell & ccc](#-level-4--gen-2-evolution-lexer-parser--future-ccc-compiler-archetype) · [Build & Proofs](#%EF%B8%8F-build--compilation-instructions-pure-c89-purity-contract)
 

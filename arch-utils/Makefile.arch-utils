@@ -94,7 +94,7 @@ TARGET_A   = $(LIB_DIR)/libarchutils.a
 TARGET_SO  = $(LIB_DIR)/libarchutils.so
 
 .DEFAULT_GOAL := all
-.PHONY: all shared static binary arch-utils check-purity audit-layer0 test-layer0 test-gen2-phase1 test-gen2-phase1-proof test-gen2-phase2 test-gen2-phase2-proof test-gen2-phase3 test-gen2-phase3-proof test-gen2-phase4a test-gen2-phase4a-proof test-gen2-phase4b test-gen2-phase4b-proof test-tls13-hybrid test-rpm-v6 test-hybrid-suite test-layer0-security test-security-audit test-pkg-batch-proof test-resolver test-resolver-proof test-layer0-lockdown test-layer0-lockdown-proof test-psychic test-psychic-proof test-zstd-real clean clean-all install uninstall
+.PHONY: all shared static binary arch-utils check-purity audit-layer0 test-layer0 test-gen2-phase1 test-gen2-phase1-proof test-gen2-phase2 test-gen2-phase2-proof test-gen2-phase3 test-gen2-phase3-proof test-gen2-phase4a test-gen2-phase4a-proof test-gen2-phase4b test-gen2-phase4b-proof test-tls13-hybrid test-rpm-v6 test-hybrid-suite test-layer0-security test-security-audit test-pkg-batch-proof test-resolver test-resolver-proof test-layer0-lockdown test-layer0-lockdown-proof test-psychic test-psychic-proof test-ccc test-ccc-c test-ccc-cc test-ccc-java test-ccc-fortran test-ccc-go test-ccc-rust test-ccc-zig test-ccc-ada test-ccc-cobol test-m4 test-zstd-real clean clean-all install uninstall
 
 all: check-purity static shared binary
 	@printf "$(C_GREEN)$(C_BOLD)==> [Arch-Utils] Pure C89 Suite Built & Staged in $(INSTALL_DIR)/ (Zero Symlinks)!$(C_RESET)\n"
@@ -124,12 +124,14 @@ $(TARGET_SO): $(PIC_OBJS)
 	@printf "$(C_CYAN)$(C_BOLD)==> [LINK-SO] Creating Shared Library ($@)...$(C_RESET)\n"
 	@$(CC) -shared $(PIC_OBJS) -o $@ $(LIBS)
 
-$(TARGET_BIN): arch_utils_main.c $(TARGET_A)
+$(TARGET_BIN): arch_utils_main.c ccc_frontend.c ccc_frontend.h omni_m4.c omni_m4.h $(TARGET_A)
 	@mkdir -p $(BIN_DIR) $(INC_DIR)
 	@printf "$(C_CYAN)$(C_BOLD)==> [LINK-BIN] Linking Standalone arch-utils Executable ($@)...$(C_RESET)\n"
-	@$(CC) $(CFLAGS) arch_utils_main.c $(TARGET_A) $(LIBS) -o $@
+	@$(CC) $(CFLAGS) arch_utils_main.c ccc_frontend.c omni_m4.c $(TARGET_A) $(LIBS) -o $@
 	@chmod 755 $@
 	@cp -f utility_*.h $(INC_DIR)/ 2>/dev/null || true
+	@cp -f ccc_frontend.h $(INC_DIR)/ 2>/dev/null || true
+	@cp -f omni_m4.h $(INC_DIR)/ 2>/dev/null || true
 	@if [ -f omnivault.h ]; then cp -f omnivault.h $(INC_DIR)/omnivault.h; fi
 
 static: $(TARGET_A)
@@ -279,6 +281,18 @@ test-psychic: $(TEST_DIR)/test_utility_psychic.c $(TARGET_A)
 
 test-psychic-proof:
 	@bash $(TEST_DIR)/test_utility_psychic_proof.sh
+
+test-ccc: test-ccc-c test-ccc-cc test-ccc-java test-ccc-fortran test-ccc-go test-ccc-rust test-ccc-zig test-ccc-ada test-ccc-cobol
+
+test-ccc-c test-ccc-cc test-ccc-java test-ccc-fortran test-ccc-go test-ccc-rust test-ccc-zig test-ccc-ada test-ccc-cobol: $(TARGET_BIN) $(TEST_DIR)/test_ccc.sh
+	@bash $(TEST_DIR)/test_ccc.sh $(TARGET_BIN) $(patsubst test-ccc-%,%,$@)
+
+test-m4: $(TARGET_A) omni_m4.c omni_m4.h $(TEST_DIR)/test_omni_m4.c
+	@mkdir -p $(BIN_DIR)
+	@printf "$(C_CYAN)$(C_BOLD)==> [m4 -O3] Building & running POSIX omni-m4 test suite...$(C_RESET)\n"
+	@$(CC) $(CFLAGS) omni_m4.c $(TEST_DIR)/test_omni_m4.c $(TARGET_A) $(LIBS) -o $(BIN_DIR)/test_omni_m4
+	@$(BIN_DIR)/test_omni_m4
+	@rm -f $(BIN_DIR)/test_omni_m4
 
 test-zstd-real: $(TARGET_BIN)
 	@printf "$(C_CYAN)$(C_BOLD)==> Cross-testing clean-room ZSTD decoder against host zstd (-1, -3, -19)...$(C_RESET)\n"

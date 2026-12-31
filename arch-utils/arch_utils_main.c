@@ -20,6 +20,8 @@
 #include "utility_psychic.h"
 #include "utility_net.h"
 #include "utility_tls13.h"
+#include "ccc_frontend.h"
+#include "omni_m4.h"
 
 static const char *base_name(const char *path) {
     const char *slash;
@@ -853,8 +855,17 @@ int main(int argc, char **argv) {
     memset(&ctx, 0, sizeof(ctx));
     utility_tls13_register_default();
 
-    /* Support busybox-style symlink multi-call invocation (e.g. argv[0] == "mkdir", "deb-pkg", "doctor") */
+    /* Support busybox-style symlink multi-call invocation (e.g. argv[0] == "mkdir", "deb-pkg", "doctor", "ccc_c") */
     prog = base_name((argc > 0 && argv[0]) ? argv[0] : "arch-utils");
+    {
+        ccc_lang_t ccc_lang;
+        if (ccc_parse_subcmd(prog, &ccc_lang)) {
+            return ccc_cmd_main(ccc_lang, argc - 1, argv + 1);
+        }
+    }
+    if (strcmp(prog, "m4") == 0) {
+        return omni_m4_main(argc, argv);
+    }
     if (strcmp(prog, "doctor") == 0) {
         return utility_psychic_cmd_doctor(UTILITY_PSYCHIC_DISTRO_AUTO, NULL, 0, argc - 1, argv + 1);
     }
@@ -930,18 +941,32 @@ int main(int argc, char **argv) {
         printf("Usage:\n");
         printf("  arch-utils [GLOBAL_OPTS] doctor [--root DIR] [--fix] [--merge-split] [--check-elf] [--check-db] [--strict]\n");
         printf("  arch-utils [GLOBAL_OPTS] <deb-pkg|rpm-pkg|arch-pkg> [SUBCMD] [ARGS...]\n");
+        printf("  arch-utils <ccc_c|ccc_cc|ccc_java|ccc_fortran|ccc_go|ccc_rust|ccc_zig|ccc_ada|ccc_cobol> [--parse|--lex|--eval] <file>\n");
         printf("  arch-utils [--sysroot=<dir>] <utility> [ARGS...]\n");
         printf("  eval \"$(arch-utils --completion-script)\"\n\n");
+        printf("CCC Compiler Collection Frontends (Layer 0 Lexer/Expr/Arena):\n");
+        printf("  ccc_c | ccc_cc | ccc_java (alias: ccc_gcj) | ccc_fortran | ccc_go | ccc_rust | ccc_zig | ccc_ada | ccc_cobol\n\n");
         printf("Tri-Distro Package Engines:\n");
         printf("  deb-pkg   Debian/Ubuntu (.deb)    [Priority 1 - Active]\n");
         printf("  rpm-pkg   Fedora/RHEL (.rpm)      [Priority 2 - Active]\n");
         printf("  arch-pkg  Arch Linux (.pkg.tar.*) [Priority 3 - Active]\n\n");
         printf("Core Utilities & Applets:\n");
         printf("  doctor | ar tx | tar -xtzJvfC | gzip -dc | xz -dc | zstd -dc | mkdir -pm | rm -rRf | cp -arRpf | ln -sfn | chmod | chown -hH | touch -ctr | md5sum -c | sha256sum -c | readlink -fn\n");
-        printf("  diff -uUqL | patch -pNiFr | grep/egrep/fgrep -EFivncqlHhe | expr --checked64|--wrap32|--u64\n\n");
+        printf("  diff -uUqL | patch -pNiFr | grep/egrep/fgrep -EFivncqlHhe | expr --checked64|--wrap32|--u64 | m4 -D -U -I\n\n");
         printf("Registered utilities & applets:\n");
         utility_nullmatter_print_applets();
         return 0;
+    }
+
+    {
+        ccc_lang_t ccc_lang;
+        if (ccc_parse_subcmd(argv[arg_idx], &ccc_lang)) {
+            return ccc_cmd_main(ccc_lang, argc - arg_idx - 1, argv + arg_idx + 1);
+        }
+    }
+
+    if (strcmp(argv[arg_idx], "m4") == 0) {
+        return omni_m4_main(argc - arg_idx, argv + arg_idx);
     }
 
     if (strcmp(argv[arg_idx], "doctor") == 0) {
