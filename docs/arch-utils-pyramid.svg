@@ -1,0 +1,56 @@
+<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Arch-Utils Layer 0 3D Pyramid Icon">
+  <defs>
+    <linearGradient id="au-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="55%" stop-color="#eaf7ff" />
+      <stop offset="100%" stop-color="#d6f0ff" />
+    </linearGradient>
+    <linearGradient id="au-silver" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#cbd5e1" />
+      <stop offset="50%" stop-color="#94a3b8" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+    <linearGradient id="au-face-lit" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#bae6fd" />
+      <stop offset="55%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0ea5e9" />
+    </linearGradient>
+    <linearGradient id="au-face-shade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#0369a1" />
+    </linearGradient>
+    <linearGradient id="au-cap-lit" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#f1f5f9" />
+    </linearGradient>
+    <linearGradient id="au-cap-shade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e2e8f0" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect width="30" height="30" x="1" y="1" rx="5" fill="url(#au-bg)" stroke="url(#au-silver)" stroke-width="1.5" />
+
+  
+  <ellipse cx="16.2" cy="26.5" rx="9.5" ry="1.4" fill="#0369a1" fill-opacity="0.16" />
+
+  
+  <path d="M11.8 12.68 L17.12 13.48 L18.8 26.2 L5.5 24.2 Z" fill="url(#au-face-lit)" />
+  <path d="M17.12 13.48 L20.2 12.36 L26.5 23.4 L18.8 26.2 Z" fill="url(#au-face-shade)" />
+
+  
+  <path d="M8.44 18.82 L18.02 20.26 L23.56 18.25" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="0.75" stroke-linejoin="round" />
+
+  
+  <path d="M11.8 12.68 L5.5 24.2 L18.8 26.2 L26.5 23.4 L20.2 12.36" fill="none" stroke="#0369a1" stroke-width="1.3" stroke-linejoin="round" />
+  <line x1="17.12" y1="13.48" x2="18.8" y2="26.2" stroke="#0369a1" stroke-width="1.05" stroke-linecap="round" />
+
+  
+  <path d="M16 5 L11.8 12.68 L17.12 13.48 Z" fill="url(#au-cap-lit)" />
+  <path d="M16 5 L17.12 13.48 L20.2 12.36 Z" fill="url(#au-cap-shade)" />
+
+  
+  <path d="M11.8 12.68 L16 5 L20.2 12.36 L17.12 13.48 Z" fill="none" stroke="#0369a1" stroke-width="1.2" stroke-linejoin="round" />
+  <line x1="16" y1="5" x2="17.12" y2="13.48" stroke="#94a3b8" stroke-width="0.9" />
+</svg>

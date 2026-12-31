@@ -6,33 +6,30 @@
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-94a3b8?style=flat-square&labelColor=f1f5f9)](#%EF%B8%8F-build--compilation-instructions-pure-c89-purity-contract)
 [![License: GPLv3 Platinum Shield](https://img.shields.io/badge/License-GPLv3%20Platinum%20Shield-d4af37?style=flat-square&labelColor=f1f5f9)](https://www.gnu.org/licenses/gpl-3.0)
 
-**arch-utils** is a zero-dependency, pure ANSI C89 **Layer 0** foundation built to do two jobs from one codebase: act as a single static `musl` rescue binary you can drop onto a broken or air-gapped Linux system, and serve as the foundational library (`libarchutils.a` / `libarchutils.so`) that higher-level systems software builds on. Standalone, it brings clean-room compression codecs, TLS 1.3 networking, minimal-closure tri-distro package recovery (DEB · RPM · Arch), ELF/usr-merge repair (`doctor`), and solo-rescue text and diff/patch applets into one self-contained executable. As a Layer 0 core, it exports those same audited codecs, protocols, and zero-I/O lexer, expression, regex, and diff engines cleanly to downstream package managers, shells, init systems, and compilers.
-
-[Origin & Identity](#-born-inside-runepkg--how-psychic--antimatter-forged-arch-utils) · [Cross-Arch Safety & Sanitation](#-level-1--cross-arch-prophecy-decontamination--white-hat-sanitation) · [Matter Core & Codecs](#%EF%B8%8F-level-2--zero-shellout-matter-core--clean-room-compression) · [PQC Network & Tri-Pkg](#-level-3--sovereign-network-stack-pqc-tls-13--tri-distro-engine) · [Gen 2 Lexer, Shell & ccc](#-level-4--gen-2-evolution-lexer-parser--future-ccc-compiler-archetype) · [Build & Proofs](#%EF%B8%8F-build--compilation-instructions-pure-c89-purity-contract)
-
 > [!TIP]
-> `BUILD STATE:` `SLOW STEADY DELIBERATE STABLE`  
-> `STATUS:` `[████████████████] 100%` `PROGRESS: GEN 1 METAL FLOOR FROZEN · GEN 2 PHASES [1]–[4b] COMPLETE & VERIFIED`
+> `BUILD STATE:` `STEADY STABLE`  
+> `STATUS:` `[████████████████] 100%` `PROGRESS: Very Good`
 > ```text
-> [!] Layer 0 White-Hat Jewel — Cross-Arch Safety · Zero-Dep Codecs & PQC TLS 1.3 · Gen 2 Language Archetype.
+> [!] Layer 0 White-Hat Jewel of Low-Level GNU Linux systems...
 > ```
-> 🍃 Born inside `runepkg` to kill every Linux host dependency. Hardened into the cross-arch Layer 0 bedrock for all 5 repositories—and now complete with a verified zero-heap lexer, Pratt expression evaluator, ReDoS-proof Pike VM regex engine, and bounded Myers diff / confined patch applier.
+> 🍃 Good time to build upon arch-utils rescue archetype...
 
----
+ 🧙 **`arch-utils`** is truly a white-hat jewel of Low-Level GNU Linux systems rescue/programming. A zero-dependency, pure ANSI C89 Layer 0 systems bedrock spanning clever cross-arch safety and decontamination, clean-room GPLv3 compression and post-quantum networking, tri-distro packaging, and deterministic lexer/parser archetype built to power shells and compilers.
 
-🧱 **Layer 0 Systems Archetype:** More than a loose collection of standalone tools, **`arch-utils` is a deterministic, zero-dependency Layer 0 systems archetype** built on a strict ANSI C89 substrate (`libarchutils.a`). Rather than repeating ad-hoc memory management and fragile dynamic linking in every binary, Layer 0 enforces a single architectural blueprint across the entire ecosystem: zero-copy `utility_slice` views, O(1) `utility_arena` memory lifetimes and monotonic string interning, uniform `file:line:col` diagnostics (`utility_diag_t`), and composable engines (7-mode pull lexer, Pratt expression evaluator, Pike VM regex, bounded Myers diff/confined patch, and native compression/PQC cryptography). Every upper-layer binary—from bare-metal rescue applets and scripting engines to `omniash`, `echelon`, and `ccc`—instantiates this exact substrate, guaranteeing predictable, self-contained execution with zero external runtime dependencies.
+🤍 **White-Hat Precision:** Zero external shared libraries (`libz`, `liblzma`, `libzstd`, `libcurl`, `libssl`), zero `<stdint.h>` requirement, zero runtime `/usr/bin/*` shellouts, zero symlinks in `_install/`, strict `-std=c89 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef`, ASan + UBSan clean (0 leaks, 0 UB), and verified `nm -u` symbol hygiene across every object file.
 
-🧊 **`arch-utils`** is truly the white-hat jewel of the entire Omnivault ecosystem—a zero-dependency, pure ANSI C89 Layer 0 systems bedrock spanning clever cross-arch safety and decontamination, clean-room compression and post-quantum networking, tri-distro packaging, and a Gen 2 deterministic lexer/parser archetype built to power shells and compilers.
+🛡️ GPLv3: is the platinum shield of open source software and freedom—turning code into a permanent public asset that protects builders and users from patent warfare and locked-down hardware.
 
-🤍 **White-Hat Precision (Blue · Cyan · White · Silver · Gold):** Zero external shared libraries (`libz`, `liblzma`, `libzstd`, `libcurl`, `libssl`), zero `<stdint.h>` requirement, zero runtime `/usr/bin/*` shellouts, zero symlinks in `_install/`, strict `-std=c89 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef`, ASan + UBSan clean (0 leaks, 0 UB), and verified `nm -u` symbol hygiene across every object file.
+💎 Gemini AI Architect: Designed and architected with Gemini as the preferred primary AI coding agent, arch-utils maintains a pristine flat Layer 0 source tree (utility_*.c / utility_*.h), clean-room implementations of public standards (ANSI C89, POSIX, Linux UAPI, SysV AMD64 psABI, ELF64, RFC 1951/8446/8878/9000/9113/10024, FIPS 180-4/202/203), and rock-solid extern "C" ABI contracts (libarchutils.a & libarchutils.so).
 
-🛡️ **GPLv3:** is the platinum shield of open source software and freedom—turning code into a permanent public asset that protects builders and users from patent warfare and locked-down hardware.
+🧊 **arch-utils** is a zero-dependency, pure ANSI C89 `Layer 0 Archetype ` foundation built to do two jobs from one codebase: act as a single static `musl` rescue binary you can drop onto a broken or air-gapped Linux system, and serve as the foundational library (`libarchutils.a` / `libarchutils.so`) that higher-level systems software builds upon. Standalone, it brings clean-room GPLv3 compression codecs, TLS 1.3 networking, tri-distro package recovery solutions for `Debian,` `RPM Based Linux Distro's` and `Arch Linux` (`deb-pkg` · `rpm-pkg` · `arch-pkg`), ELF/usr-merge repair (`doctor`), and solo-rescue text and diff/patch applets into one self-contained executable. As a Layer 0 core, it exports those same audited codecs, protocols, and zero-I/O lexer, expression, regex, and diff engines cleanly to downstream package managers, shells, init systems, and compilers.
 
-💎 **Gemini AI Architect:** Designed and architected with **Gemini** as the preferred primary AI coding agent, `arch-utils` maintains a pristine flat Layer 0 source tree (`utility_*.c` / `utility_*.h`), clean-room implementations of public standards (ANSI C89, POSIX, Linux UAPI, SysV AMD64 psABI, ELF64, RFC 1951/8446/8878/9000/9113/10024, FIPS 180-4/202/203), and rock-solid `extern "C"` ABI contracts (`libarchutils.a` & `libarchutils.so`).
+🧊 **Layer 0 Systems Archetype:** More than a loose collection of standalone tools, **`arch-utils` is a deterministic, zero-dependency Layer 0 systems archetype** built on a strict ANSI C89 substrate (`libarchutils.a`). Rather than repeating ad-hoc memory management and fragile dynamic linking in every binary, Layer 0 enforces a single architectural blueprint across the entire ecosystem: zero-copy `utility_slice` views, O(1) `utility_arena` memory lifetimes and monotonic string interning, uniform `file:line:col` diagnostics (`utility_diag_t`), and composable engines (7-mode pull lexer, Pratt expression evaluator, Pike VM regex, bounded Myers diff/confined patch, and native compression/PQC cryptography). Every upper-layer binary—from bare-metal rescue applets and scripting engines to `omniash`, `echelon`, and `ccc`—instantiates this exact substrate, guaranteeing predictable, self-contained execution with zero external runtime dependencies.
 
----
 
-## 🔮 Born Inside `runepkg` — How Psychic & Antimatter Forged `arch-utils`
+## 🔮 How arch-utils was Born
+
+How Psychic & Antimatter Modules Forged `arch-utils`
 
 There are levels to `arch-utils`, and its name is no accident.
 
@@ -41,13 +38,11 @@ There are levels to `arch-utils`, and its name is no accident.
 Then came two signature modules that revealed a much bigger destiny:
 
 - 🔮 **`utility_psychic` (Multi-Arch Prophecy & Sysroot Alignment):** Predicted and normalized cross-architecture targets (`amd64`, `arm64`, `riscv64`, `armhf`, `i386`), evaluated `Multi-Arch: same/foreign/allowed` dependency rules, verified `usrmerge` FHS symlinks, reconciled `ld-linux` dynamic linker anchors, and injected Matryoshka bootstrap essentials before extraction.
-- 🛡️ **`utility_antimatter` (Decontamination Chamber & Anti-Matter Shield):** Probed host vs. cross-arch environments, inspected ELF `e_machine` headers in memory before a single byte touched disk, asserted strict sysroot jail boundaries, shielded critical core host packages, and scrubbed tainted environments cleanly via `utility_antimatter_plunger()` and `utility_antimatter_purge()`.
+- 🔮 **`utility_antimatter` (Decontamination Chamber & Anti-Matter Shield):** Probed host vs. cross-arch environments, inspected ELF `e_machine` headers in memory before a single byte touched disk, asserted strict sysroot jail boundaries, shielded critical core host packages, and scrubbed tainted environments cleanly via `utility_antimatter_plunger()` and `utility_antimatter_purge()`.
 
 Those two engines—**psychic** and **antimatter**—gave way to the name **`arch-utils`**: a sovereign, cross-architecture white-hat foundation that no longer belonged to just one package manager, but to every repository, distro, shell, and compiler in the entire stack.
 
----
-
-## 🛡️ Level 1 — Cross-Arch Prophecy, Decontamination & White-Hat Sanitation
+## 🔮 Level 1 — Cross-Arch Prophecy, Decontamination & White-Hat Sanitation
 
 Before a single file is unpacked or a single rootfs is touched, `arch-utils` wraps host and cross-arch sysroot operations in layered, zero-trust pure C89 sanitation:
 
@@ -61,9 +56,7 @@ Before a single file is unpacked or a single rootfs is touched, `arch-utils` wra
 
 > **Hard Live-Root Safety Latch:** By default, `arch-utils` anchors isolated installs inside `/srv/lib/arch-utils_dir/install_dir`. Writing to live host `/` is blocked at Gate 1 unless both `--allow-live-root` (or `allow_live_root=1`) and `ARCH_UTILS_ALLOW_LIVE_ROOT=1` are explicitly armed.
 
----
-
-## ⚙️ Level 2 — Zero-Shellout `*matter` Core & Clean-Room Compression
+## 🧊 Level 2 — Zero-Shellout `*matter` Core & Clean-Room Compression
 
 Every Linux file primitive, archive format, compression codec, and cryptographic digest lives natively inside `arch-utils` in pure ANSI C89—zero external binaries, zero `popen()` shellouts, zero `libz`/`liblzma`/`libzstd`:
 
@@ -75,8 +68,6 @@ Every Linux file primitive, archive format, compression codec, and cryptographic
 | **Multi-Call Rescue & C++ Bridge** | `utility_nullmatter`, `utility_graymatter`, `utility_matter` | Zero-external-binary multi-call rescue router (`nullmatter`), shared status/entry/stream contracts (`matter`), and static C89 ↔ C++ ABI bridge (`graymatter`). |
 | **Cryptographic Digests** | `utility_digestion`, `utility_keccak`, `utility_md5sums` | Streaming MD5 (RFC 1321), SHA-256 (FIPS 180-4), and NIST FIPS 202 Keccak-f[1600] / SHA-3 sponge engine. |
 
----
-
 ## 🌐 Level 3 — Sovereign Network Stack, PQC TLS 1.3 & Tri-Distro Engine
 
 No `libcurl`. No `libssl`. No `libalpm`, `librpm`, or `dpkg` dependency. `arch-utils` speaks modern encrypted networking and all three major Linux package formats natively in ANSI C89:
@@ -84,8 +75,6 @@ No `libcurl`. No `libssl`. No `libalpm`, `librpm`, or `dpkg` dependency. `arch-u
 - 🔐 **Clean-Room TLS 1.3 & Hybrid Post-Quantum Cryptography (`utility_tls13`, `utility_mlkem768`, `utility_tls13_hybrid`):** Pure C89 TLS 1.3 (RFC 8446) paired with a drop-in NIST FIPS 203 ML-KEM-768 + RFC 10024 Hybrid Post-Quantum (`X25519MLKEM768`, `0x11EC`) driver with X25519 fallback and `HelloRetryRequest` support (43/43 KATs verified, toggleable via `TLS_HYBRID=1`, keeping `utility_tls13.c/.h` frozen and untouched).
 - 🚀 **HTTP/1.1, HTTP/2 & QUIC/HTTP/3 Floor (`utility_net`, `utility_http_fsm`, `utility_h2`, `utility_h3`, `utility_state`):** Multithreaded POSIX socket floor, deterministic closed-set FSM HTTP/1.1 client, HTTP/2 binary framing (RFC 9113), and QUIC / HTTP/3 (RFC 9000) primitives.
 - 📦 **Tri-Distro Package Engine (`utility_tri_pkg`, `utility_tri_pkg_deb`, `utility_tri_pkg_rpm`, `utility_tri_pkg_alpm`, `utility_tri_pkg_dep`):** Uniform `utility_tri_repo_ops_t` VTable covering Debian (`.deb` / `deb-pkg`), Fedora/RHEL (`.rpm` v6 hardened / `rpm-pkg`), and Arch (`.pkg.tar.zst` / `arch-pkg`)—storing binary-neutral 8-byte-aligned LE records (`pkginfo.bin` = 560B, `installed_pkg.bin` = 496B, `mmap` `autocomplete.bin`) strictly under `/srv/lib` with LIFO uninstall and epoch-aware `vercmp`.
-
----
 
 ## ⚡ Level 4 — Gen 2 Evolution: Lexer, Parser & Future `ccc` Compiler Archetype
 
@@ -107,7 +96,7 @@ With Gen 2, `arch-utils` stepped onto a completely new plane: evolving into a co
 
 ---
 
-## 🏛️ Global Multi-Repository Architecture (The 5-Layer, 5-Repo Hierarchy)
+## 🧊 Global Multi-Repository Architecture (The 5-Layer, 5-Repo Hierarchy)
 
 `arch-utils` is **Layer 0**—the shared pure ANSI C89 foundation consumed upward by every repository and future language engine:
 
@@ -149,55 +138,87 @@ With Gen 2, `arch-utils` stepped onto a completely new plane: evolving into a co
 | **Layer 3: Extended C++20 FFI & Language Runtimes** | **`omniash`**, **`omni-m4`**, **`omni-perlz`**, **`ccc`** | POSIX shell (`omniash`), macro processor (`omni-m4`), scripting VM (`omni-perlz`), and future clean-room C89 compiler (`ccc`). | **High-Level Engines & Compilers over `libarchutils.a`:** Links directly to Layer 0's slices, arenas, 7-mode lexer, Pratt evaluator, Pike VM regex, and Myers diff across locked `omni_guard.h` ABI boundaries. |
 | **Layer 4: Dedicated Init System & Supervisor** | **`Echelon`** | Solarus zero-heap ANSI C89 PID 1 (`omni_solaris.c`) + Titan C++20 DAG supervisor (`omni_titan.cc`). | **The Apex Dedicated Init System:** Shares Layer 0's `utility_state`, `utility_config`, and `utility_antimatter` primitives for self-healing Linux boot supervision. |
 
----
+## <img src="./docs/arch-utils-icon.svg" width="32" height="32" align="absmiddle" alt="Arch-Utils" /> Build & Installation
 
-## 🛠️ Build & Compilation Instructions (Pure C89 Purity Contract)
+`arch-utils` enforces strict pure ANSI C89 (`-std=c89 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef`) with zero external library dependencies. All artifacts stage cleanly inside `_install/` with zero symlinks.
 
-`arch-utils` enforces strict pure ANSI C89 (`-std=c89 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wundef`) with zero external library dependencies. It auto-detects Clang first (with seamless GCC fallback) and supports fully static `musl` builds.
+```sh
+cd arch-utils
 
-### Prerequisites
-Ensure `clang` (or `gcc`) and `make` are installed on your system:
-```bash
-# Ubuntu / Debian / Kali Linux
-sudo apt-get install -y clang lld llvm make
-```
-
-### Build & Staging Commands
-Navigate into `arch-utils/arch-utils/` (or run `-f Makefile.arch-utils` inside `omnivault/omnivault/`):
-```bash
-cd arch-utils/arch-utils/
-
-# 1. Build static library, shared library, and standalone arch-utils CLI into _install/
+# Default build (auto-detects gcc or clang) -> _install/bin/arch-utils, libarchutils.a, libarchutils.so
 make all
 
-# 2. Verify zero forbidden headers & nm -u symbol hygiene
+# Optional: override compiler (gcc, clang, or any C89-compatible toolchain)
+make TOOLCHAIN=gcc all
+make TOOLCHAIN=clang all
+make CC=<cc> all
+
+# Build fully static musl binary (bare-metal rescue ready)
+make STATIC=1 all
+
+# Optional: enable Hybrid Post-Quantum TLS 1.3 (X25519MLKEM768)
+make TLS_HYBRID=1 all
+
+# Verify header purity, symbol hygiene, and Gen 1 / Gen 2 test suites
 make check-purity audit-layer0
-
-# 3. Optional: Build fully static musl libc binary (zero glibc, bare-metal ready)
-make all STATIC=1
-
-# 4. Optional: Enable Hybrid Post-Quantum TLS 1.3 (X25519MLKEM768)
-make all TLS_HYBRID=1
-
-# 5. Run Gen 1, security, PQC TLS 1.3, and Gen 2 verification suites
 make test-layer0 test-layer0-security test-tls13-hybrid test-rpm-v6
 make test-gen2-phase1 test-gen2-phase2 test-gen2-phase3 test-gen2-phase4a test-gen2-phase4b
 
-# 6. Run full 7-gate plain-text proof verification (ASan + UBSan + C++20 ABI locks)
-make test-gen2-phase4b-proof
-
-# 7. Install cleanly under /usr/local (zero symlinks)
+# Install to /usr/local (or custom PREFIX / DESTDIR)
 sudo make install
+make PREFIX=/opt/arch-utils install
+make DESTDIR=/tmp/pkgroot PREFIX=/usr install
 
-# Deep clean all intermediates and staging directory
-make clean-all
+# Uninstall or clean
+sudo make uninstall
+make clean        # remove object files
+make clean-all    # also remove _install/
 ```
 
 ### Staged Artifact Layout (`_install/`)
-- `_install/bin/arch-utils` — Standalone Layer 0 multi-call rescue & tri-distro CLI (`deb-pkg`, `rpm-pkg`, `arch-pkg`, codecs, digests)
-- `_install/lib/libarchutils.a` — Pure ANSI C89 static substrate archive for embedding in `runepkg`, `omni-m4`, `omni-perlz`, `omniash`, and `ccc`
+- `_install/bin/arch-utils` — Standalone Layer 0 multi-call rescue & tri-distro CLI
+- `_install/lib/libarchutils.a` — Pure ANSI C89 static substrate archive for embedding in `runepkg`, `omni-m4`, `perlz`, `omniash`, `echelon`, and `ccc`
 - `_install/lib/libarchutils.so` — Reusable shared systems library (`-fPIC -fvisibility=hidden`)
-- `_install/include/` — Complete Layer 0 public C89/C++20 headers (`utility_*.h` & `omnivault.h`)
+- `_install/include/` — Layer 0 public C89/C++20 headers (`utility_*.h`)
+
+---
+
+## <img src="./docs/arch-utils-icon.svg" width="32" height="32" align="absmiddle" alt="Arch-Utils" /> Usage
+
+![arch-utils CLI Usage](./docs/arch-utils-usage-logo.svg)
+
+`arch-utils` operates as a single self-contained multi-call binary covering tri-distro package recovery, ELF/usr-merge repair, clean-room compression, POSIX coreutils/text tools, and `ccc` lexer/parser frontends.
+
+```sh
+# System rescue & diagnostics (read-only audit by default; --fix applies atomic repairs)
+arch-utils psychic-doctor --check-elf --check-db
+arch-utils --root=/mnt/rescue psychic-doctor --fix --merge-split
+
+# Tri-distro package recovery (deb-pkg | rpm-pkg | arch-pkg share the same subcommands)
+arch-utils deb-pkg --update
+arch-utils deb-pkg resolve-tree coreutils
+arch-utils --root=/mnt/rescue deb-pkg --install bash coreutils
+arch-utils rpm-pkg --status
+arch-utils arch-pkg --extract pkg.pkg.tar.zst /tmp/out
+
+# Clean-room archives, codecs & digests (zero external binaries or libs)
+arch-utils tar -xzf archive.tar.gz -C /tmp/out
+arch-utils zstd -dc payload.zst > payload.bin
+arch-utils sha256sum payload.bin
+
+# Coreutils, diff/patch, Pike VM grep, expr & POSIX m4
+arch-utils diff -u old.c new.c > fix.patch
+arch-utils patch -p1 < fix.patch
+arch-utils grep -En 'pattern' file.txt
+arch-utils m4 -DVER=1.0 template.m4
+
+# CCC lexer/parser frontends (C, C++, Java, Fortran, Go, Rust, Zig, Ada, COBOL)
+arch-utils ccc_c --parse main.c
+arch-utils ccc_java --lex App.java
+
+# Enable shell tab-completion
+eval "$(arch-utils --completion-script)"
+```
 
 ---
 
