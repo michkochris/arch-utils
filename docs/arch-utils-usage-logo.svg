@@ -1,20 +1,20 @@
 <svg width="100%" viewBox="0 0 900 752" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="arch-utils CLI Usage and Commands">
   <defs>
     <linearGradient id="auu-bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0b1120" />
-      <stop offset="55%" stop-color="#0f172a" />
-      <stop offset="100%" stop-color="#111c2d" />
+      <stop offset="0%" stop-color="#000000" />
+      <stop offset="55%" stop-color="#030508" />
+      <stop offset="100%" stop-color="#000000" />
     </linearGradient>
     <linearGradient id="auu-border" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#334155" />
-      <stop offset="35%" stop-color="#22d3ee" />
-      <stop offset="65%" stop-color="#38bdf8" />
-      <stop offset="100%" stop-color="#334155" />
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="35%" stop-color="#00e5ff" />
+      <stop offset="65%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#1e293b" />
     </linearGradient>
     <linearGradient id="auu-header" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#111827" />
-      <stop offset="55%" stop-color="#162235" />
-      <stop offset="100%" stop-color="#111827" />
+      <stop offset="0%" stop-color="#0a0a0c" />
+      <stop offset="55%" stop-color="#0c1218" />
+      <stop offset="100%" stop-color="#0a0a0c" />
     </linearGradient>
     <linearGradient id="auu-cyan-bar" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#22d3ee" />
@@ -41,10 +41,10 @@
   </g>
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="15.5" font-weight="bold">
-    <text x="36" y="68" xml:space="preserve"><tspan fill="#f8fafc">   /\</tspan></text>
-    <text x="36" y="87" xml:space="preserve"><tspan fill="#f8fafc">  /__\</tspan><tspan fill="#22d3ee">     _   _  _ |_        _|_ . |  _</tspan></text>
-    <text x="36" y="106" xml:space="preserve"><tspan fill="#22d3ee"> /   |\   (_| |  (_ | | - |_|  |_ | | _&gt;</tspan></text>
-    <text x="36" y="125" xml:space="preserve"><tspan fill="#22d3ee">/____|_\</tspan></text>
+    <text x="36" y="68" xml:space="preserve"><tspan fill="#ffffff">   /\</tspan></text>
+    <text x="36" y="87" xml:space="preserve"><tspan fill="#ffffff">  /__\</tspan><tspan fill="#00e5ff">     _   _  _ |_        _|_ . |  _</tspan></text>
+    <text x="36" y="106" xml:space="preserve"><tspan fill="#00e5ff"> /   |\   (_| |  (_ | | - |_|  |_ | | _&gt;</tspan></text>
+    <text x="36" y="125" xml:space="preserve"><tspan fill="#00e5ff">/____|_\</tspan></text>
   </g>
 
   <text x="36" y="152" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, &#39;DejaVu Sans Mono&#39;, &#39;Liberation Mono&#39;, monospace" font-size="14.5">
